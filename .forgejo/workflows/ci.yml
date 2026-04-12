@@ -1,0 +1,67 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint-test:
+    runs-on: bojack
+    container:
+      image: python:3.12-slim
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        run: |
+          apt-get update && apt-get install -y curl
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Ruff lint
+        run: uv run ruff check src/
+
+      - name: Ruff format check
+        run: uv run ruff format --check src/
+
+      - name: Type check (ty)
+        run: uv run ty check src/
+
+      - name: Run tests
+        run: uv run pytest
+
+      - name: SQLFluff lint
+        run: |
+          if find src/transform/models -name "*.sql" | grep -q .; then
+            uv run sqlfluff lint src/transform/models/
+          else
+            echo "No SQL files found, skipping"
+          fi
+
+  docker-push:
+    runs-on: bojack
+    needs: lint-test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker
+        run: |
+          apt-get update && apt-get install -y docker.io
+
+      - name: Auth to GCP Artifact Registry
+        run: |
+          echo '${{ secrets.GCP_SA_KEY }}' | docker login \
+            -u _json_key --password-stdin \
+            ${{ secrets.GCP_REGION }}-docker.pkg.dev
+
+      - name: Build and push Docker image
+        run: |
+          IMAGE="${{ secrets.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT }}/velib-platform/velib-pipeline"
+          docker build -t "${IMAGE}:latest" -t "${IMAGE}:${{ github.sha }}" .
+          docker push "${IMAGE}:latest"
+          docker push "${IMAGE}:${{ github.sha }}"

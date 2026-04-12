@@ -1,0 +1,10 @@
+velib:
+  target: dev
+  outputs:
+    dev:
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('GCP_PROJECT') }}"
+      dataset: "{{ env_var('BQ_DATASET_STAGING', 'staging_velib') }}"
+      location: europe-west1
+      threads: 4

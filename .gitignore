@@ -201,3 +201,10 @@ override.tf.json
 .terraformrc
 terraform.rc
 
+# dbt
+src/transform/target/
+src/transform/dbt_packages/
+src/transform/logs/
+
+.claude
+.idea

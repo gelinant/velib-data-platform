@@ -1,0 +1,28 @@
+services:
+  extract:
+    build: .
+    command: python -m src.extract.main
+    environment:
+      - GCP_PROJECT=${GCP_PROJECT}
+      - RAW_BUCKET_NAME=${GCP_PROJECT}-velib-raw-data
+      - BQ_DATASET_RAW=raw_velib
+      - VELIB_API_BASE_URL=https://velib-metropole-opendata.smovengo.cloud/opendata/Velib_Metropole
+    volumes:
+      - ./src:/app/src
+      - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/app/credentials.json:ro
+    env_file:
+      - .env
+
+  dbt:
+    build: .
+    command: dbt run --project-dir src/transform
+    environment:
+      - GCP_PROJECT=${GCP_PROJECT}
+      - BQ_DATASET_RAW=raw_velib
+      - BQ_DATASET_STAGING=staging_velib
+      - BQ_DATASET_MART=mart_velib
+    volumes:
+      - ./src:/app/src
+      - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/app/credentials.json:ro
+    env_file:
+      - .env

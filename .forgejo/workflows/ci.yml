@@ -9,13 +9,15 @@ jobs:
   lint-test:
     runs-on: bojack
     container:
-      image: python:3.12-slim
+      image: node:20-slim
     steps:
+      - name: Install deps
+        run: apt-get update && apt-get install -y python3 python3-venv git curl
+
       - uses: actions/checkout@v4
 
       - name: Install uv
         run: |
-          apt-get update && apt-get install -y curl
           curl -LsSf https://astral.sh/uv/install.sh | sh
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 

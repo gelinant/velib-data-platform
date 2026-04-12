@@ -16,6 +16,9 @@ jobs:
 
       - uses: actions/checkout@v4
 
+      - name: Install Python and curl
+        run: apt-get update && apt-get install -y python3 python3-venv curl
+
       - name: Install uv
         run: |
           curl -LsSf https://astral.sh/uv/install.sh | sh

@@ -7,6 +7,7 @@ locals {
     "cloudscheduler.googleapis.com",
     "cloudbuild.googleapis.com",
     "artifactregistry.googleapis.com",
+    "secretmanager.googleapis.com",
   ]
 }
 

@@ -24,7 +24,7 @@ resource "google_cloud_run_v2_job" "extract" {
     template {
       containers {
         image   = local.image
-        command = ["python", "-m", "src.extract.main"]
+        command = ["python", "-m", "src.pipeline"]
 
         env {
           name  = "GCP_PROJECT"
@@ -42,6 +42,18 @@ resource "google_cloud_run_v2_job" "extract" {
           name  = "VELIB_API_BASE_URL"
           value = var.velib_api_base_url
         }
+        dynamic "env" {
+          for_each = local.velib_secrets
+          content {
+            name = env.value
+            value_source {
+              secret_key_ref {
+                secret  = google_secret_manager_secret.velib[env.key].secret_id
+                version = "latest"
+              }
+            }
+          }
+        }
 
         resources {
           limits = {
@@ -56,7 +68,10 @@ resource "google_cloud_run_v2_job" "extract" {
     }
   }
 
-  depends_on = [google_project_service.apis]
+  depends_on = [
+    google_project_service.apis,
+    google_secret_manager_secret_iam_member.pipeline_velib,
+  ]
 }
 
 # Cloud Run Job: dbt transformations

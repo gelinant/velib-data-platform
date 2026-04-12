@@ -1,12 +1,16 @@
 services:
   extract:
     build: .
-    command: python -m src.extract.main
+    command: python -m src.pipeline
     environment:
       - GCP_PROJECT=${GCP_PROJECT}
       - RAW_BUCKET_NAME=${GCP_PROJECT}-velib-raw-data
       - BQ_DATASET_RAW=raw_velib
       - VELIB_API_BASE_URL=https://velib-metropole-opendata.smovengo.cloud/opendata/Velib_Metropole
+      - VELIB_EMAIL=${VELIB_EMAIL}
+      - VELIB_PASSWORD=${VELIB_PASSWORD}
+      - VELIB_BASIC_USER=${VELIB_BASIC_USER}
+      - VELIB_BASIC_PASSWORD=${VELIB_BASIC_PASSWORD}
     volumes:
       - ./src:/app/src
       - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/app/credentials.json:ro

@@ -62,3 +62,19 @@ resource "google_project_iam_member" "orchestrator_workflows_invoker" {
   role    = "roles/workflows.invoker"
   member  = "serviceAccount:${google_service_account.orchestrator.email}"
 }
+
+# --- CI/CD SA ---
+
+resource "google_service_account" "ci" {
+  account_id   = "velib-ci"
+  display_name = "Velib CI/CD"
+  description  = "Service account for Forgejo CI/CD pipeline"
+}
+
+# Push Docker images to Artifact Registry
+resource "google_artifact_registry_repository_iam_member" "ci_writer" {
+  repository = google_artifact_registry_repository.docker.name
+  location   = var.region
+  role       = "roles/artifactregistry.writer"
+  member     = "serviceAccount:${google_service_account.ci.email}"
+}

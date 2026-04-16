@@ -1,0 +1,49 @@
+version: 2
+
+sources:
+  - name: raw_velib
+    database: "{{ env_var('GCP_PROJECT', '') }}"
+    schema: raw_velib
+    description: >
+      Raw Velib data ingested from two public GBFS endpoints and one
+      authenticated mobile API. Every table shares the same schema:
+      table_name STRING, ingested_at TIMESTAMP (partition key, DAY granularity),
+      record_count INT64, size_bytes INT64, payload JSON.
+    config:
+      loaded_at_field: ingested_at
+      freshness:
+        warn_after: {count: 30, period: minute}
+        error_after: {count: 2, period: hour}
+
+    tables:
+      - name: station_information
+        description: >
+          GBFS station_information feed (~1511 stations per run). Contains
+          static reference data: identifier, name, GPS coordinates, capacity
+          and opening hours. payload root is an object with a
+          data.stations array.
+        columns:
+          - name: ingested_at
+            description: Partition timestamp — UTC datetime of the ingestion run.
+            tests:
+              - not_null
+          - name: payload
+            description: Raw JSON payload from the GBFS feed.
+            tests:
+              - not_null
+
+      - name: station_status
+        description: >
+          GBFS station_status feed (~1511 stations per run). Contains
+          real-time availability counters and operational flags per station.
+          payload root is an object with a data.stations array.
+          last_reported is a Unix epoch integer inside each station element.
+        columns:
+          - name: ingested_at
+            description: Partition timestamp — UTC datetime of the ingestion run.
+            tests:
+              - not_null
+          - name: payload
+            description: Raw JSON payload from the GBFS feed.
+            tests:
+              - not_null

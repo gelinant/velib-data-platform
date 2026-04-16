@@ -1,0 +1,35 @@
+version: 2
+
+sources:
+  - name: raw_velib
+    database: "{{ env_var('GCP_PROJECT', '') }}"
+    schema: raw_velib
+    description: >
+      Raw Velib data ingested from two public GBFS endpoints and one
+      authenticated mobile API. Every table shares the same schema:
+      table_name STRING, ingested_at TIMESTAMP (partition key, DAY granularity),
+      record_count INT64, size_bytes INT64, payload JSON.
+    config:
+      loaded_at_field: ingested_at
+      freshness:
+        warn_after: {count: 30, period: minute}
+        error_after: {count: 2, period: hour}
+
+    tables:
+      - name: station_details
+        description: >
+          Velib authenticated mobile API (~1511 stations per run). Contains
+          enriched availability data plus individual bike-level detail
+          (bikes array nested inside each station element). payload root is a
+          JSON ARRAY (not an object). station.code (STRING) is the join key
+          with station_information.stationCode. The numeric station_id is only
+          present inside bikes[].stationId.
+        columns:
+          - name: ingested_at
+            description: Partition timestamp — UTC datetime of the ingestion run.
+            tests:
+              - not_null
+          - name: payload
+            description: Raw JSON array payload from the Velib mobile API.
+            tests:
+              - not_null

@@ -1,7 +1,6 @@
 [sqlfluff]
 dialect = bigquery
-templater = dbt
+templater = jinja
 
-[sqlfluff:templater:dbt]
-project_dir = src/transform
-profiles_dir = src/transform
+[sqlfluff:templater:jinja]
+apply_dbt_builtins = True

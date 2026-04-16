@@ -1,0 +1,294 @@
+version: 2
+
+models:
+  - name: stg_stations
+    description: >
+      Station reference dimension, one row per station_id, deduplicated to
+      the most recent ingestion. Source: raw_velib.station_information.
+    columns:
+      - name: station_id
+        description: Numeric station identifier from the GBFS feed.
+        tests:
+          - unique
+          - not_null
+      - name: station_code
+        description: >
+          String station code shared with the Velib mobile API (stationCode /
+          station.code). Join key between GBFS and Velib sources.
+        tests:
+          - unique
+          - not_null
+      - name: station_name
+        description: Human-readable station name.
+        tests:
+          - not_null
+      - name: latitude
+        description: GPS latitude in decimal degrees.
+        tests:
+          - not_null
+      - name: longitude
+        description: GPS longitude in decimal degrees.
+        tests:
+          - not_null
+      - name: station_capacity
+        description: Total number of docks at the station.
+        tests:
+          - not_null
+      - name: opening_hours
+        description: Opening hours string, null when station has no restriction.
+      - name: first_seen_at
+        description: Earliest ingested_at timestamp observed for this station.
+        tests:
+          - not_null
+      - name: last_seen_at
+        description: Latest ingested_at timestamp observed for this station.
+        tests:
+          - not_null
+
+  - name: stg_station_status_gbfs
+    description: >
+      GBFS real-time availability snapshot, one row per station per ingestion
+      run. Incremental merge partitioned by day on ingested_at, clustered by
+      station_id. Source: raw_velib.station_status.
+    config:
+      materialized: incremental
+      incremental_strategy: merge
+      on_schema_change: fail
+      unique_key: ['station_id', 'ingested_at']
+      partition_by:
+        field: ingested_at
+        data_type: timestamp
+        granularity: day
+      cluster_by: ['station_id']
+    columns:
+      - name: station_id
+        description: Numeric station identifier, foreign key to stg_stations.
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_stations')
+                field: station_id
+      - name: ingested_at
+        description: UTC timestamp of the ingestion run (partition key).
+        tests:
+          - not_null
+      - name: last_reported
+        description: >
+          Last time the station hardware reported, converted from Unix epoch
+          integer via TIMESTAMP_SECONDS.
+      - name: num_bikes_available
+        description: Total bikes available (mechanical + ebike).
+        tests:
+          - not_null
+      - name: num_mechanical
+        description: Number of mechanical bikes currently available.
+        tests:
+          - not_null
+      - name: num_ebike
+        description: Number of electric bikes currently available.
+        tests:
+          - not_null
+      - name: num_docks_available
+        description: Number of free docks available.
+        tests:
+          - not_null
+      - name: is_installed
+        description: True when the station is physically installed.
+        tests:
+          - not_null
+      - name: is_renting
+        description: True when the station is currently renting bikes.
+        tests:
+          - not_null
+      - name: is_returning
+        description: True when the station is currently accepting bike returns.
+        tests:
+          - not_null
+
+  - name: stg_station_status_velib
+    description: >
+      Velib mobile API enriched snapshot, one row per station per ingestion
+      run. Incremental merge partitioned by day on ingested_at, clustered by
+      station_code. Source: raw_velib.station_details.
+    config:
+      materialized: incremental
+      incremental_strategy: merge
+      on_schema_change: fail
+      unique_key: ['station_code', 'ingested_at']
+      partition_by:
+        field: ingested_at
+        data_type: timestamp
+        granularity: day
+      cluster_by: ['station_code']
+    columns:
+      - name: station_code
+        description: >
+          String station code (station.code), join key with
+          stg_stations.station_code.
+        tests:
+          - not_null
+      - name: ingested_at
+        description: UTC timestamp of the ingestion run (partition key).
+        tests:
+          - not_null
+      - name: station_name
+        description: Station name as returned by the Velib mobile API.
+        tests:
+          - not_null
+      - name: station_state
+        description: >
+          Operational state string. Observed values in prod: Operative (dominant),
+          Electrification, Neutralised, Work in progress, Close.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - 'Operative'
+                  - 'Electrification'
+                  - 'Neutralised'
+                  - 'Work in progress'
+                  - 'Close'
+      - name: station_type
+        description: >
+          Station type string. Observed values in prod: PUBLIC (dominant),
+          HUMANIZED.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['PUBLIC', 'HUMANIZED']
+      - name: latitude
+        description: GPS latitude in decimal degrees from the Velib mobile API.
+      - name: longitude
+        description: GPS longitude in decimal degrees from the Velib mobile API.
+      - name: nb_bike
+        description: Number of mechanical bikes available.
+        tests:
+          - not_null
+      - name: nb_ebike
+        description: Number of electric bikes available.
+        tests:
+          - not_null
+      - name: nb_free_dock
+        description: Number of free mechanical docks.
+        tests:
+          - not_null
+      - name: nb_free_edock
+        description: Number of free electric docks.
+        tests:
+          - not_null
+      - name: nb_dock
+        description: Total mechanical dock slots at the station.
+        tests:
+          - not_null
+      - name: nb_edock
+        description: Total electric dock slots at the station.
+        tests:
+          - not_null
+      - name: total_capacity
+        description: >
+          Derived total capacity: nb_dock + nb_edock + nb_bike + nb_ebike.
+          Represents all slots occupied or free.
+        tests:
+          - not_null
+      - name: density_level
+        description: Crowd density level integer (scale defined by Velib API).
+      - name: kiosk_state
+        description: True when the kiosk is operational ("yes" in source).
+        tests:
+          - not_null
+      - name: credit_card
+        description: True when the station accepts credit card payment.
+        tests:
+          - not_null
+      - name: overflow
+        description: True when overflow mode is active.
+        tests:
+          - not_null
+      - name: overflow_activation
+        description: True when overflow activation is enabled.
+        tests:
+          - not_null
+      - name: max_bike_overflow
+        description: Maximum bikes allowed in overflow.
+      - name: nb_bike_overflow
+        description: Current number of mechanical bikes in overflow.
+      - name: nb_ebike_overflow
+        description: Current number of electric bikes in overflow.
+      - name: nb_bike_blocked_to_collect
+        description: Number of bikes blocked pending collection.
+      - name: nb_bike_blocked_to_fix
+        description: Number of bikes blocked pending repair in station.
+      - name: is_altitude
+        description: True when the station is at altitude (isAltitude = 1).
+        tests:
+          - not_null
+
+  - name: stg_bikes
+    description: >
+      Individual bike snapshot, one row per bike per ingestion run.
+      Double unnest of raw_velib.station_details (stations array then bikes
+      array). Incremental merge partitioned by day on ingested_at, clustered
+      by station_id.
+    config:
+      materialized: incremental
+      incremental_strategy: merge
+      on_schema_change: fail
+      unique_key: ['bike_name', 'station_id', 'ingested_at']
+      partition_by:
+        field: ingested_at
+        data_type: timestamp
+        granularity: day
+      cluster_by: ['station_id']
+    columns:
+      - name: bike_name
+        description: Bike identifier string (e.g. "76947" for mechanical, "A123" for ebike).
+        tests:
+          - not_null
+      - name: station_id
+        description: >
+          Numeric station identifier from bikes[].stationId, foreign key to
+          stg_stations.station_id.
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_stations')
+                field: station_id
+      - name: ingested_at
+        description: UTC timestamp of the ingestion run (partition key).
+        tests:
+          - not_null
+      - name: bike_electric
+        description: True when bikeElectric = "yes".
+        tests:
+          - not_null
+      - name: bike_status
+        description: >
+          Bike availability status string. Known value: disponible.
+          # à valider en prod
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['disponible', 'indisponible']
+              # à valider en prod — extend list as new values appear
+      - name: dock_position
+        description: Dock slot number (integer) within the station.
+      - name: bike_rate
+        description: Average user rating for this bike (float).
+      - name: number_of_rates
+        description: Total number of user ratings received.
+      - name: last_rate_date
+        description: >
+          Timestamp of the most recent rating, parsed from ISO-8601 string
+          via PARSE_TIMESTAMP('%FT%TZ', ...). Null when no rating exists.
+      - name: bike_battery_level
+        description: >
+          Battery level string for ebikes (e.g. "3_SUR_3"). Null for
+          mechanical bikes or when not reported.
+      - name: bike_block_cause
+        description: >
+          Reason the bike is blocked. Empty string coerced to null.
+          Null when bike is not blocked.

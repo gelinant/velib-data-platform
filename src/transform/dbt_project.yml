@@ -3,6 +3,7 @@ version: "0.1.0"
 profile: velib
 
 model-paths: ["models"]
+test-paths: ["tests"]
 clean-targets: ["target", "dbt_packages"]
 
 models:
@@ -10,6 +11,17 @@ models:
     staging:
       +materialized: view
       +schema: staging_velib
+    intermediate:
+      +materialized: view
+      +schema: intermediate_velib
     mart:
       +materialized: table
       +schema: mart_velib
+
+vars:
+  workshop_threshold_hours: 36
+  short_trip_max_minutes: 3
+  weight_battery: 0.30
+  weight_rating: 0.25
+  weight_short_trip: 0.30
+  weight_block: 0.15

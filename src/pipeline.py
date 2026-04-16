@@ -2,7 +2,6 @@ import json
 import os
 from datetime import UTC, datetime
 
-import requests
 from google.cloud import bigquery, storage
 
 from src.extract import opendata, velib
@@ -51,37 +50,23 @@ def extract_station_details(
     token = velib.login()
     print("Login successful")
 
-    station_names = opendata.get_station_names()
-    print(f"Fetching details for {len(station_names)} stations...")
+    print("Fetching all station details in bulk...")
+    bulk = velib.fetch_all_station_details(token)
+    print(f"Fetched {len(bulk)} stations")
 
-    all_results = []
-    errors_count = 0
+    rows = [
+        {
+            "station_name": item.get("station", {}).get("name"),
+            "data": json.dumps(item),
+            "ingested_at": now.isoformat(),
+        }
+        for item in bulk
+    ]
 
-    for i, name in enumerate(station_names):
-        try:
-            result = velib.fetch_station_details(token, name)
-            all_results.append(
-                {
-                    "station_name": name,
-                    "data": json.dumps(result),
-                    "ingested_at": now.isoformat(),
-                }
-            )
-        except requests.RequestException as e:
-            errors_count += 1
-            print(f"  Error fetching {name}: {e}")
-
-        if (i + 1) % 100 == 0:
-            print(f"  Progress: {i + 1}/{len(station_names)}")
-
-    print(f"Fetched {len(all_results)} stations ({errors_count} errors)")
-
-    gcs_path = gcs.upload(
-        gcs_client, RAW_BUCKET_NAME, all_results, "station_details", now
-    )
+    gcs_path = gcs.upload(gcs_client, RAW_BUCKET_NAME, rows, "station_details", now)
     print(f"Uploaded to {gcs_path}")
 
-    bq_load.load(bq_client, GCP_PROJECT, BQ_DATASET_RAW, "station_details", all_results)
+    bq_load.load(bq_client, GCP_PROJECT, BQ_DATASET_RAW, "station_details", rows)
 
 
 def main() -> None:

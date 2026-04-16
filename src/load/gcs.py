@@ -11,22 +11,18 @@ def upload(
     table_name: str,
     now: datetime,
 ) -> str:
-    bucket = client.bucket(bucket_name)
-    prefix = f"{table_name}/{now:%Y/%m/%d}/{now:%H%M%S}"
-    payload = json.dumps(data)
-
-    data_path = f"{prefix}.json"
-    bucket.blob(data_path).upload_from_string(payload, content_type="application/json")
-
-    metadata = {
+    payload_json = json.dumps(data, separators=(",", ":"))
+    record = {
         "table_name": table_name,
         "ingested_at": now.isoformat(),
         "record_count": len(data) if isinstance(data, list) else 1,
-        "size_bytes": len(payload.encode()),
-        "data_path": data_path,
+        "size_bytes": len(payload_json.encode()),
+        "payload": data,
     }
-    bucket.blob(f"{prefix}.metadata.json").upload_from_string(
-        json.dumps(metadata), content_type="application/json"
-    )
+    line = json.dumps(record, separators=(",", ":"))
 
-    return f"gs://{bucket_name}/{data_path}"
+    path = f"{table_name}/{now:%Y/%m/%d}/{now:%H%M%S}.jsonl"
+    client.bucket(bucket_name).blob(path).upload_from_string(
+        line, content_type="application/x-ndjson"
+    )
+    return f"gs://{bucket_name}/{path}"

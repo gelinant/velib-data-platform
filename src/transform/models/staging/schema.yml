@@ -138,23 +138,26 @@ models:
           - not_null
       - name: station_state
         description: >
-          Operational state string. Known values at time of writing: Operative,
-          Closed. # à valider en prod
+          Operational state string. Observed values in prod: Operative (dominant),
+          Electrification, Neutralised, Work in progress, Close.
         tests:
           - not_null
           - accepted_values:
               arguments:
-                values: ['Operative', 'Closed', 'WorkInProgress']
-              # à valider en prod — extend list as new values appear
+                values:
+                  - 'Operative'
+                  - 'Electrification'
+                  - 'Neutralised'
+                  - 'Work in progress'
+                  - 'Close'
       - name: station_type
         description: >
-          Station type string. Known value: PUBLIC.
-          # à valider en prod
+          Station type string. Observed values in prod: PUBLIC (dominant),
+          HUMANIZED.
         tests:
           - accepted_values:
               arguments:
-                values: ['PUBLIC', 'PRIVATE']
-              # à valider en prod — extend list as new values appear
+                values: ['PUBLIC', 'HUMANIZED']
       - name: latitude
         description: GPS latitude in decimal degrees from the Velib mobile API.
       - name: longitude

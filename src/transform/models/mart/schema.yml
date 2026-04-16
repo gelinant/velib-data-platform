@@ -1,0 +1,257 @@
+version: 2
+
+models:
+  - name: dim_date
+    description: >
+      Calendar spine from 2025-01-01 to tomorrow. One row per day. Used to join
+      against time-series rollups to fill missing days.
+    columns:
+      - name: date_day
+        description: Calendar date.
+        tests:
+          - unique
+          - not_null
+      - name: year
+        description: Year component (e.g. 2026).
+        tests:
+          - not_null
+      - name: month
+        description: Month component (1-12).
+        tests:
+          - not_null
+      - name: day
+        description: Day-of-month component (1-31).
+        tests:
+          - not_null
+      - name: day_of_week
+        description: Day-of-week integer (1=Sunday, 7=Saturday).
+        tests:
+          - not_null
+      - name: day_name
+        description: Day name in the session locale (e.g. Monday).
+      - name: is_weekend
+        description: True on Saturday and Sunday.
+        tests:
+          - not_null
+
+  - name: fct_trips
+    description: >
+      One row per detected trip. A trip is the movement of a bike between two
+      distinct stations, with a gap below var('workshop_threshold_hours').
+      Straight-line distance computed via ST_DISTANCE on ST_GEOGPOINT from
+      stg_stations coordinates. Trips in progress at run time are NOT included:
+      they appear once the bike is observed at the arrival station.
+      Known limitation: trips shorter than the ~5 min ingestion cadence may be
+      invisible if the bike is returned to the same station.
+    config:
+      materialized: incremental
+      incremental_strategy: merge
+      on_schema_change: fail
+      unique_key: trip_id
+      partition_by:
+        field: departure_ts
+        data_type: timestamp
+        granularity: day
+      cluster_by: ['bike_name']
+    columns:
+      - name: trip_id
+        description: Surrogate key on (bike_name, departure_ts).
+        tests:
+          - unique
+          - not_null
+      - name: bike_name
+        description: Bike identifier.
+        tests:
+          - not_null
+      - name: is_electric
+        description: True when the bike is electric.
+        tests:
+          - not_null
+      - name: departure_station_id
+        description: Station where the trip started.
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_stations')
+                field: station_id
+      - name: arrival_station_id
+        description: Station where the trip ended.
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_stations')
+                field: station_id
+      - name: departure_ts
+        description: Last ingestion timestamp at the departure station.
+        tests:
+          - not_null
+      - name: arrival_ts
+        description: First ingestion timestamp at the arrival station.
+        tests:
+          - not_null
+      - name: duration_s
+        description: Trip duration in seconds (gap between departure_ts and arrival_ts).
+        tests:
+          - not_null
+      - name: distance_m
+        description: Straight-line distance in meters between departure and arrival stations.
+      - name: is_short
+        description: True when duration_s < var('short_trip_max_minutes') * 60.
+        tests:
+          - not_null
+
+  - name: fct_workshop_visits
+    description: >
+      One row per completed workshop visit. A workshop visit is detected when a
+      bike is absent from all stations for at least var('workshop_threshold_hours')
+      and later reappears. Visits in progress at run time are excluded: they
+      will be inserted on a later run once the bike returns. Derived from
+      int_bike_transitions where transition_type = 'workshop'.
+    config:
+      materialized: incremental
+      incremental_strategy: merge
+      on_schema_change: fail
+      unique_key: visit_id
+      partition_by:
+        field: disappeared_at
+        data_type: timestamp
+        granularity: day
+      cluster_by: ['bike_name']
+    columns:
+      - name: visit_id
+        description: Surrogate key inherited from int_bike_transitions.transition_id.
+        tests:
+          - unique
+          - not_null
+      - name: bike_name
+        description: Bike identifier.
+        tests:
+          - not_null
+      - name: disappeared_at
+        description: Last ingestion timestamp before the bike went off-grid.
+        tests:
+          - not_null
+      - name: reappeared_at
+        description: First ingestion timestamp when the bike was observed again.
+        tests:
+          - not_null
+      - name: gap_hours
+        description: Duration of the absence in hours.
+        tests:
+          - not_null
+      - name: station_before_id
+        description: Station where the bike was last parked before the workshop visit.
+        tests:
+          - relationships:
+              arguments:
+                to: ref('stg_stations')
+                field: station_id
+      - name: station_after_id
+        description: Station where the bike reappeared after the workshop visit.
+        tests:
+          - relationships:
+              arguments:
+                to: ref('stg_stations')
+                field: station_id
+
+  - name: mart_trip_stats
+    description: >
+      Trip statistics rolled up by hour-of-day, day-of-week and bike type.
+      Outliers (duration <= 0 or >= workshop threshold) are excluded.
+      Median computed via APPROX_QUANTILES (100-bucket approximation).
+    columns:
+      - name: hour_of_day
+        description: Hour (0-23) extracted from departure_ts.
+        tests:
+          - not_null
+      - name: day_of_week
+        description: Day-of-week integer (1=Sunday, 7=Saturday).
+        tests:
+          - not_null
+      - name: is_electric
+        description: True for ebike trips, false for mechanical.
+        tests:
+          - not_null
+      - name: trip_count
+        description: Number of trips in the bucket.
+        tests:
+          - not_null
+      - name: avg_duration_s
+        description: Average trip duration in seconds.
+      - name: median_duration_s
+        description: Approximate median trip duration in seconds.
+      - name: avg_distance_m
+        description: Average straight-line trip distance in meters.
+      - name: short_trip_ratio
+        description: Fraction of trips flagged is_short in the bucket.
+
+  - name: mart_bike_health_ranking
+    description: >
+      Per-bike health score and rank. Score is a weighted combination of four
+      penalty components, each in [0, 1] where 1 = worst:
+      battery_score (ebike battery low), rating_score (poor user ratings),
+      short_trip_score (high ratio of trips under short_trip_max_minutes),
+      block_score (block_cause present). Weights are tunable via dbt vars
+      (weight_battery, weight_rating, weight_short_trip, weight_block).
+      Rank 1 = worst bike.
+    columns:
+      - name: bike_name
+        description: Bike identifier.
+        tests:
+          - unique
+          - not_null
+      - name: bike_electric
+        description: True for ebikes.
+        tests:
+          - not_null
+      - name: total_trips
+        description: Total trips used to compute short_trip_score.
+        tests:
+          - not_null
+      - name: battery_score
+        description: Battery penalty in [0, 1].
+      - name: rating_score
+        description: Rating penalty in [0, 1].
+      - name: short_trip_score
+        description: Short-trip ratio penalty in [0, 1].
+      - name: block_score
+        description: Block-cause penalty (0 or 1).
+      - name: health_score
+        description: Weighted sum of component scores, in [0, 1].
+        tests:
+          - not_null
+      - name: unhealthy_rank
+        description: Dense rank by health_score descending (1 = worst).
+        tests:
+          - not_null
+
+  - name: mart_station_occupancy
+    description: >
+      Historical occupancy heatmap per station, bucketed by hour-of-day and
+      day-of-week. Filter: is_installed AND is_renting to exclude closed
+      stations. Use for heatmap visualizations (availability patterns).
+    columns:
+      - name: station_id
+        description: Station identifier.
+        tests:
+          - not_null
+      - name: hour_of_day
+        description: Hour (0-23) extracted from ingested_at.
+        tests:
+          - not_null
+      - name: day_of_week
+        description: Day-of-week integer (1=Sunday, 7=Saturday).
+        tests:
+          - not_null
+      - name: sample_count
+        description: Number of observations in the bucket.
+        tests:
+          - not_null
+      - name: avg_fill_ratio
+        description: Mean fill_ratio (bikes available / capacity) in the bucket.
+      - name: pct_empty
+        description: Fraction of observations where num_bikes_available = 0.
+      - name: pct_full
+        description: Fraction of observations where num_docks_available = 0.

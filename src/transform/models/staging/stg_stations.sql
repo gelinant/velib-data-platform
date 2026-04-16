@@ -18,17 +18,17 @@ unnested as (
 parsed as (
     select
         ingested_at,
-        lax_int64(json_value(station_json, '$.station_id')) as station_id,
-        lax_string(json_value(station_json, '$.stationCode')) as station_code,
-        lax_string(json_value(station_json, '$.name')) as station_name,
-        lax_float64(json_value(station_json, '$.lat')) as latitude,
-        lax_float64(json_value(station_json, '$.lon')) as longitude,
-        lax_int64(json_value(station_json, '$.capacity')) as station_capacity,
-        lax_string(
-            json_value(station_json, '$.station_opening_hours')
-        ) as opening_hours
+        safe_cast(json_value(station_json, '$.station_id') as int64)
+            as station_id,
+        json_value(station_json, '$.stationCode') as station_code,
+        json_value(station_json, '$.name') as station_name,
+        safe_cast(json_value(station_json, '$.lat') as float64) as latitude,
+        safe_cast(json_value(station_json, '$.lon') as float64) as longitude,
+        safe_cast(json_value(station_json, '$.capacity') as int64)
+            as station_capacity,
+        json_value(station_json, '$.station_opening_hours') as opening_hours
     from unnested
-    where lax_int64(json_value(station_json, '$.station_id')) is not null
+    where json_value(station_json, '$.station_id') is not null
 ),
 
 deduped as (

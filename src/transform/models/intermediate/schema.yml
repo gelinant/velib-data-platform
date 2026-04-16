@@ -1,0 +1,218 @@
+version: 2
+
+models:
+  - name: int_bike_presence
+    description: >
+      Per-bike time series with lag/lead over station_id and ingested_at,
+      partitioned by bike_name. Incremental with a 7-day lookback so window
+      functions stay correct at the partition boundary. Source: stg_bikes.
+    config:
+      materialized: incremental
+      incremental_strategy: merge
+      on_schema_change: fail
+      unique_key: ['bike_name', 'ingested_at']
+      partition_by:
+        field: ingested_at
+        data_type: timestamp
+        granularity: day
+      cluster_by: ['bike_name']
+    columns:
+      - name: bike_name
+        description: Bike identifier.
+        tests:
+          - not_null
+      - name: ingested_at
+        description: UTC timestamp of the ingestion run.
+        tests:
+          - not_null
+      - name: station_id
+        description: Station where the bike is currently observed.
+        tests:
+          - not_null
+      - name: bike_electric
+        description: True for ebikes.
+      - name: prev_station_id
+        description: Previous observed station (null on first ping).
+      - name: prev_ingested_at
+        description: Previous ingestion timestamp (null on first ping).
+      - name: next_station_id
+        description: Next observed station (null on last ping seen so far).
+      - name: next_ingested_at
+        description: >
+          Next ingestion timestamp (null on last ping seen so far).
+          When null, the bike is either still parked or currently in transit;
+          the downstream transition is treated as open and excluded.
+
+  - name: int_bike_transitions
+    description: >
+      One row per bike disappearance event (gap between two consecutive
+      presences). Classified as 'trip' (gap < workshop_threshold_hours) or
+      'workshop' (gap >= threshold). Open transitions (no reappearance yet)
+      are filtered out: they will be inserted on a later run once the bike
+      is observed again.
+    columns:
+      - name: transition_id
+        description: Surrogate key on (bike_name, disappeared_at).
+        tests:
+          - unique
+          - not_null
+      - name: bike_name
+        description: Bike identifier.
+        tests:
+          - not_null
+      - name: departure_station_id
+        description: Station where the bike was last seen before the gap.
+        tests:
+          - not_null
+      - name: arrival_station_id
+        description: Station where the bike reappeared after the gap.
+        tests:
+          - not_null
+      - name: disappeared_at
+        description: Last ingestion timestamp the bike was observed before the gap.
+        tests:
+          - not_null
+      - name: reappeared_at
+        description: First ingestion timestamp the bike was observed after the gap.
+        tests:
+          - not_null
+      - name: gap_duration_s
+        description: Gap duration in seconds.
+        tests:
+          - not_null
+      - name: bike_electric
+        description: True for ebikes.
+      - name: transition_type
+        description: '''trip'' when gap < threshold, ''workshop'' otherwise.'
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['trip', 'workshop']
+
+  - name: int_bike_latest
+    description: >
+      Latest observed snapshot per bike (most recent ingested_at).
+      Source: stg_bikes.
+    columns:
+      - name: bike_name
+        description: Bike identifier.
+        tests:
+          - unique
+          - not_null
+      - name: bike_electric
+        description: True for ebikes.
+        tests:
+          - not_null
+      - name: bike_rate
+        description: Latest average user rating for this bike.
+      - name: number_of_rates
+        description: Latest count of ratings received.
+      - name: bike_battery_level
+        description: Latest battery level string ('0_SUR_3'..'3_SUR_3') for ebikes, null otherwise.
+      - name: bike_block_cause
+        description: Latest block cause string, null when the bike is not blocked.
+      - name: last_seen_at
+        description: Timestamp of the most recent observation of this bike.
+        tests:
+          - not_null
+
+  - name: int_bike_trip_summary
+    description: >
+      Trip aggregates per bike over the full fct_trips history.
+    columns:
+      - name: bike_name
+        description: Bike identifier.
+        tests:
+          - unique
+          - not_null
+      - name: total_trips
+        description: Total number of completed trips.
+        tests:
+          - not_null
+      - name: short_trips_count
+        description: Number of trips flagged is_short.
+        tests:
+          - not_null
+      - name: short_trip_ratio
+        description: Ratio of short trips to total trips.
+      - name: avg_trip_duration_s
+        description: Average trip duration in seconds.
+      - name: last_trip_ts
+        description: Timestamp of the last trip's arrival.
+
+  - name: int_station_status_unified
+    description: >
+      Canonical station status per ping: GBFS metrics (num_bikes_available,
+      num_docks_available, etc.) enriched with the matching Velib mobile
+      snapshot (station_state, overflow, density_level, kiosk_state) via
+      station_code ↔ station_id and exact ingested_at match.
+      Velib columns are null when the Velib feed did not produce a matching
+      ingestion run. Adds derived fill_ratio, is_empty, is_full.
+    config:
+      materialized: incremental
+      incremental_strategy: merge
+      on_schema_change: fail
+      unique_key: ['station_id', 'ingested_at']
+      partition_by:
+        field: ingested_at
+        data_type: timestamp
+        granularity: day
+      cluster_by: ['station_id']
+    columns:
+      - name: station_id
+        description: Numeric station identifier from GBFS.
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_stations')
+                field: station_id
+      - name: ingested_at
+        description: UTC timestamp of the ingestion run.
+        tests:
+          - not_null
+      - name: station_capacity
+        description: Station total dock capacity from stg_stations.
+      - name: num_bikes_available
+        description: Total bikes available (GBFS).
+        tests:
+          - not_null
+      - name: num_mechanical
+        description: Mechanical bikes available (GBFS).
+      - name: num_ebike
+        description: Electric bikes available (GBFS).
+      - name: num_docks_available
+        description: Free docks available (GBFS).
+        tests:
+          - not_null
+      - name: is_installed
+        description: GBFS flag — station physically installed.
+        tests:
+          - not_null
+      - name: is_renting
+        description: GBFS flag — station renting bikes.
+        tests:
+          - not_null
+      - name: is_returning
+        description: GBFS flag — station accepting returns.
+        tests:
+          - not_null
+      - name: fill_ratio
+        description: num_bikes_available / station_capacity. Null when capacity is null or 0.
+      - name: is_empty
+        description: True when num_bikes_available = 0.
+        tests:
+          - not_null
+      - name: is_full
+        description: True when num_docks_available = 0.
+        tests:
+          - not_null
+      - name: station_state
+        description: Operational state from Velib mobile API (nullable).
+      - name: density_level
+        description: Density level integer from Velib mobile API (nullable).
+      - name: kiosk_state
+        description: Kiosk operational flag from Velib mobile API (nullable).
+      - name: overflow
+        description: Overflow mode flag from Velib mobile API (nullable).

@@ -6,8 +6,11 @@ with source as (
 
     {% if is_incremental() %}
         where ingested_at > (
-            select coalesce(max(ingested_at), timestamp('1970-01-01'))
-            from {{ this }}
+            select
+                coalesce(
+                    max(this_table.ingested_at), timestamp('1970-01-01')
+                )
+            from {{ this }} as this_table
         )
     {% endif %}
 ),
@@ -37,13 +40,15 @@ bikes_unnested as (
 parsed as (
     select
         source_bikes.ingested_at,
-        lax_string(json_value(bike_json, '$.bikeName')) as bike_name,
-        lax_int64(json_value(bike_json, '$.stationId')) as station_id,
+        json_value(bike_json, '$.bikeName') as bike_name,
+        safe_cast(json_value(bike_json, '$.stationId') as int64) as station_id,
         json_value(bike_json, '$.bikeElectric') = 'yes' as bike_electric,
-        lax_string(json_value(bike_json, '$.bikeStatus')) as bike_status,
-        lax_int64(json_value(bike_json, '$.dockPosition')) as dock_position,
-        lax_float64(json_value(bike_json, '$.bikeRate')) as bike_rate,
-        lax_int64(json_value(bike_json, '$.numberOfRates')) as number_of_rates,
+        json_value(bike_json, '$.bikeStatus') as bike_status,
+        safe_cast(json_value(bike_json, '$.dockPosition') as int64)
+            as dock_position,
+        safe_cast(json_value(bike_json, '$.bikeRate') as float64) as bike_rate,
+        safe_cast(json_value(bike_json, '$.numberOfRates') as int64)
+            as number_of_rates,
         -- lastRateDate is ISO-8601 string ("2026-04-14T13:53:57Z") or null
         case
             when json_value(bike_json, '$.lastRateDate') is null then null
@@ -51,14 +56,12 @@ parsed as (
                 '%FT%TZ', json_value(bike_json, '$.lastRateDate')
             )
         end as last_rate_date,
-        nullif(
-            lax_string(json_value(bike_json, '$.bikeBatteryLevel')), ''
-        ) as bike_battery_level,
-        nullif(
-            lax_string(json_value(bike_json, '$.bikeBlockCause')), ''
-        ) as bike_block_cause
+        nullif(json_value(bike_json, '$.bikeBatteryLevel'), '')
+            as bike_battery_level,
+        nullif(json_value(bike_json, '$.bikeBlockCause'), '')
+            as bike_block_cause
     from bikes_unnested as source_bikes
-    where lax_string(json_value(bike_json, '$.bikeName')) is not null
+    where json_value(bike_json, '$.bikeName') is not null
 ),
 
 -- dedup within the same incremental batch to handle pipeline retries

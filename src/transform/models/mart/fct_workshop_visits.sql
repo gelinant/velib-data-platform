@@ -12,7 +12,10 @@ where
 
     {% if is_incremental() %}
         and disappeared_at >= (
-            select timestamp_sub(max(this_table.disappeared_at), interval 7 day)
+            select
+                timestamp_sub(
+                    max(this_table.disappeared_at), interval 7 day
+                )
             from {{ this }} as this_table
         )
     {% endif %}

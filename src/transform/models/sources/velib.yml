@@ -2,7 +2,7 @@ version: 2
 
 sources:
   - name: raw_velib
-    database: "{{ env_var('GCP_PROJECT') }}"
+    database: "{{ env_var('GCP_PROJECT', '') }}"
     schema: raw_velib
     description: >
       Raw Velib data ingested from two public GBFS endpoints and one

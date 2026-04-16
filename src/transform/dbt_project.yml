@@ -3,6 +3,7 @@ version: "0.1.0"
 profile: velib
 
 model-paths: ["models"]
+test-paths: ["tests"]
 clean-targets: ["target", "dbt_packages"]
 
 models:

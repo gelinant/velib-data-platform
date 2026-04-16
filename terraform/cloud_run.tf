@@ -90,6 +90,10 @@ resource "google_cloud_run_v2_job" "dbt" {
           value = var.project_id
         }
         env {
+          name  = "BQ_LOCATION"
+          value = var.region
+        }
+        env {
           name  = "BQ_DATASET_RAW"
           value = google_bigquery_dataset.raw.dataset_id
         }

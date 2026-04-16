@@ -24,7 +24,7 @@ variable "velib_api_base_url" {
 variable "scheduler_cron" {
   description = "Cron expression for the ELT pipeline schedule"
   type        = string
-  default     = "*/10 * * * *"
+  default     = "*/5 * * * *"
 }
 
 variable "scheduler_timezone" {

@@ -16,6 +16,15 @@ resource "google_bigquery_dataset" "staging" {
   }
 }
 
+resource "google_bigquery_dataset" "intermediate" {
+  dataset_id = "intermediate_velib"
+  location   = var.region
+
+  labels = {
+    env = var.environment
+  }
+}
+
 resource "google_bigquery_dataset" "mart" {
   dataset_id = "mart_velib"
   location   = var.region

@@ -34,6 +34,12 @@ resource "google_bigquery_dataset_iam_member" "pipeline_staging" {
   member     = "serviceAccount:${google_service_account.pipeline.email}"
 }
 
+resource "google_bigquery_dataset_iam_member" "pipeline_intermediate" {
+  dataset_id = google_bigquery_dataset.intermediate.dataset_id
+  role       = "roles/bigquery.dataEditor"
+  member     = "serviceAccount:${google_service_account.pipeline.email}"
+}
+
 resource "google_bigquery_dataset_iam_member" "pipeline_mart" {
   dataset_id = google_bigquery_dataset.mart.dataset_id
   role       = "roles/bigquery.dataEditor"
@@ -53,6 +59,13 @@ resource "google_project_iam_member" "pipeline_bq_job_user" {
 resource "google_project_iam_member" "orchestrator_run_invoker" {
   project = var.project_id
   role    = "roles/run.invoker"
+  member  = "serviceAccount:${google_service_account.orchestrator.email}"
+}
+
+# Poll Cloud Run Job operations (needed by Workflows to wait for job completion)
+resource "google_project_iam_member" "orchestrator_run_viewer" {
+  project = var.project_id
+  role    = "roles/run.viewer"
   member  = "serviceAccount:${google_service_account.orchestrator.email}"
 }
 

@@ -17,6 +17,13 @@ with base as (
                 from {{ this }} as this_table
             )
         {% endif %}
+
+    -- a bike can only be at one station at a time; collapse duplicates
+    -- when upstream reports the same bike at two stations in the same ingest
+    qualify row_number() over (
+        partition by bike_name, ingested_at
+        order by station_id
+    ) = 1
 )
 
 select

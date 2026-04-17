@@ -109,6 +109,14 @@ models:
         tests:
           - unique
           - not_null
+      - name: station_id
+        description: Station where the bike was last observed.
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_stations')
+                field: station_id
       - name: bike_electric
         description: True for ebikes.
         tests:

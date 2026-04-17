@@ -1,5 +1,6 @@
 select
     bike_name,
+    station_id,
     bike_electric,
     bike_rate,
     number_of_rates,
@@ -9,5 +10,5 @@ select
 from {{ ref('stg_bikes') }}
 qualify row_number() over (
     partition by bike_name
-    order by ingested_at desc
+    order by ingested_at desc, station_id asc
 ) = 1

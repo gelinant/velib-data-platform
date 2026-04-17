@@ -4,6 +4,8 @@ with transitions as (
         bike_electric,
         station_id as departure_station_id,
         next_station_id as arrival_station_id,
+        dock_position as departure_dock_position,
+        next_dock_position as arrival_dock_position,
         ingested_at as disappeared_at,
         next_ingested_at as reappeared_at,
         timestamp_diff(next_ingested_at, ingested_at, second) as gap_duration_s,
@@ -23,6 +25,8 @@ select
     bike_name,
     departure_station_id,
     arrival_station_id,
+    departure_dock_position,
+    arrival_dock_position,
     disappeared_at,
     reappeared_at,
     gap_duration_s,
@@ -35,5 +39,14 @@ select
     end as transition_type
 from transitions
 where
+    -- different stations: always a trip
     arrival_station_id != departure_station_id
-    or gap_duration_s >= {{ var('workshop_threshold_hours') }} * 3600
+    -- long absence: workshop or bike was away longer than normal cadence
+    or gap_duration_s
+    > cast({{ var('ingestion_cadence_minutes') }} * 60 * 1.5 as int64)
+    -- same station, same-ingest-gap, but dock slot changed → round trip
+    or (
+        departure_dock_position is not null
+        and arrival_dock_position is not null
+        and departure_dock_position != arrival_dock_position
+    )

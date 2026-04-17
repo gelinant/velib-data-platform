@@ -65,6 +65,7 @@ resource "google_cloud_run_v2_job" "extract" {
 
       service_account = google_service_account.pipeline.email
       timeout         = "120s"
+      max_retries     = 0
     }
   }
 
@@ -83,7 +84,7 @@ resource "google_cloud_run_v2_job" "dbt" {
     template {
       containers {
         image   = local.image
-        command = ["dbt", "build", "--project-dir", "src/transform", "--profiles-dir", "src/transform"]
+        command = ["dbt", "run", "--project-dir", "src/transform", "--profiles-dir", "src/transform"]
 
         env {
           name  = "GCP_PROJECT"
@@ -116,6 +117,7 @@ resource "google_cloud_run_v2_job" "dbt" {
 
       service_account = google_service_account.pipeline.email
       timeout         = "300s"
+      max_retries     = 0
     }
   }
 

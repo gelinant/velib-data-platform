@@ -1,0 +1,242 @@
+# src/transform/
+
+Projet dbt responsable de la transformation analytique : structure les données brutes BigQuery en couches staging, intermediate et mart, avec tests et documentation inline.
+
+## Sommaire
+
+- [Architecture des couches](#architecture-des-couches)
+- [Staging](#staging)
+- [Intermediate](#intermediate)
+- [Mart](#mart)
+- [Stratégies de matérialisation](#stratégies-de-matérialisation)
+- [Détection des trajets](#détection-des-trajets)
+- [Macros](#macros)
+- [Tests et qualité](#tests-et-qualité)
+- [Variables](#variables)
+
+## Architecture des couches
+
+Isolation physique par dataset BigQuery — chaque couche expose ses objets dans un dataset dédié, séparant les responsabilités et simplifiant la gestion des permissions.
+
+```
+raw_velib           (append-only, tables chargées par le job extract)
+    │
+    ▼
+staging_velib       (stg_*)       typage, dédup, projection par source
+    │
+    ▼
+intermediate_velib  (int_*)       jointures, fenêtres, enrichissements
+    │
+    ▼
+mart_velib          (fct_*, mart_*, dim_*)  couche analytique exposée
+```
+
+Le mapping dataset ↔ schéma dbt est configuré dans `dbt_project.yml` :
+
+```yaml
+models:
+  velib:
+    staging:      { +schema: staging_velib }
+    intermediate: { +schema: intermediate_velib }
+    mart:         { +schema: mart_velib }
+```
+
+## Staging
+
+Un modèle par source amont. Rôle : typer les colonnes à partir du payload JSON, normaliser les noms, dédupliquer au sein d'un même run.
+
+| Modèle | Grain | Source raw | Matérialisation |
+|---|---|---|---|
+| `stg_stations` | 1 ligne / station | `station_information` | view (référentiel) |
+| `stg_station_status_gbfs` | 1 ligne / station / run | `station_status` | incremental |
+| `stg_station_status_velib` | 1 ligne / station / run | `station_details` | incremental |
+| `stg_bikes` | 1 ligne / vélo / run | `station_details` (double unnest stations → bikes) | incremental |
+
+Les trois modèles snapshot (`stg_bikes`, `stg_station_status_*`) sont incrémentaux avec un filtre source `ingested_at > max(ingested_at)` : chaque run n'ingère que les nouveaux timestamps, aucune collision possible sur la clé unique `(entité, ingested_at)`.
+
+`stg_stations` est matérialisé en vue car le référentiel est petit et recalculé en quasi-constant time.
+
+## Intermediate
+
+Modèles intermédiaires qui calculent les fenêtres temporelles et les jointures complexes mutualisées par plusieurs marts.
+
+| Modèle | Contenu | Matérialisation |
+|---|---|---|
+| `int_bike_presence` | Série temporelle par vélo avec `lag` / `lead` sur `station_id`, `dock_position`, `ingested_at`. Base pour détecter les transitions. | incremental (7j lookback) |
+| `int_bike_transitions` | Une ligne par mouvement détecté, classifié `trip` ou `workshop`. Voir [Détection des trajets](#détection-des-trajets). | view |
+| `int_station_status_unified` | Jointure GBFS × Vélib' mobile via `station_code` + `ingested_at`, enrichie de `fill_ratio`, `is_empty`, `is_full`. | incremental (1j lookback) |
+| `int_bike_latest` | Dernier snapshot par vélo (batterie, notation, cause de blocage). | view |
+| `int_bike_trip_summary` | Agrégats de trajets par vélo sur tout l'historique. | view |
+
+## Mart
+
+Couche analytique exposée. Chaque mart répond à une famille de questions métier.
+
+| Modèle | Grain | Finalité |
+|---|---|---|
+| `dim_date` | 1 ligne / jour | Spine calendaire pour remplir les jours sans événements dans les rollups. |
+| `fct_trips` | 1 trajet détecté | Fait trajets, enrichi de `distance_m`, `is_same_station`, `is_short`. |
+| `fct_workshop_visits` | 1 passage atelier | Vélos absents ≥ 36h puis revus. |
+| `mart_trip_stats` | (heure × jour × type) | Stats descriptives (compte, moyenne, médiane, ratio trajets courts). |
+| `mart_station_occupancy` | (station × heure × jour) | Heatmap d'occupation horaire. |
+| `mart_bike_health_ranking` | 1 vélo | Score de santé composite et classement des vélos à problème. |
+
+### Lignage complet
+
+```
+stg_stations ──┬─► int_station_status_unified ─► mart_station_occupancy
+stg_station_status_gbfs ──┤
+stg_station_status_velib ─┘
+
+stg_bikes ─┬─► int_bike_latest ────────────────────┐
+           │                                       ├─► mart_bike_health_ranking
+           └─► int_bike_presence ─► int_bike_transitions ─┬─► fct_trips ─┬─► mart_trip_stats
+                                                          │              └─► int_bike_trip_summary ─┘
+                                                          └─► fct_workshop_visits
+```
+
+## Stratégies de matérialisation
+
+Trois stratégies cohabitent, chacune choisie selon le grain et la nature des données traitées.
+
+### Incremental merge — staging snapshot
+
+Les modèles `stg_bikes`, `stg_station_status_gbfs` et `stg_station_status_velib` ingèrent un nouveau lot de timestamps à chaque run. Le filtre `ingested_at > max(target)` garantit que la source n'apporte jamais d'`ingested_at` déjà présent en cible, ce qui permet un `merge` sur clé `(entité, ingested_at)` au comportement strictement additif. Avantage : l'idempotence du merge protège contre les doubles exécutions sans coût de scan sur l'historique.
+
+### Incremental `insert_overwrite` — intermediate et faits
+
+Les modèles qui s'appuient sur des fenêtres glissantes (`lag` / `lead` sur `ingested_at` dans `int_bike_presence`) ou sur des lookbacks (`fct_trips`, `fct_workshop_visits` qui attendent la réapparition d'un vélo) utilisent `incremental_strategy: insert_overwrite` avec une liste **statique** de partitions :
+
+```python
+{{ config(
+    materialized='incremental',
+    incremental_strategy='insert_overwrite',
+    partition_by={'field': '<ts>', 'data_type': 'timestamp', 'granularity': 'day'},
+    partitions=days_back_partitions(7),
+    cluster_by=['...']
+) }}
+```
+
+À chaque run, dbt :
+
+1. Calcule la requête source filtrée sur la même fenêtre calendaire (`>= current_date - N`).
+2. Remplace intégralement les N dernières partitions journalières de la cible par le résultat.
+3. Laisse les partitions plus anciennes intactes.
+
+Bénéfices :
+
+- **Reproductibilité au niveau partition.** Un rerun sur une plage donnée produit exactement le même état final, indépendamment de l'historique d'exécution.
+- **Tolérance aux bordures de fenêtre.** Les valeurs de `lead()` se mettent à jour naturellement quand un événement aval arrive (ex : bike qui réapparaît après un passage atelier).
+- **Performance.** Écriture séquentielle par partition, pas de match row-par-row, coût linéaire en volume de la fenêtre.
+- **Indépendance au contenu de la cible.** La fenêtre est bornée par des dates calendaires (`timestamp_trunc(current_timestamp, day) - N day`), jamais par `max(this)`, ce qui rend la logique prédictible.
+
+Fenêtres retenues :
+
+| Modèle | Lookback | Justification |
+|---|---|---|
+| `int_bike_presence` | 7 jours | Couvre le seuil workshop (36h) avec marge pour les retours différés. |
+| `int_station_status_unified` | 1 jour | Suffisant pour rattraper un éventuel retard d'une des deux sources jointes. |
+| `fct_trips` | 7 jours | Aligné sur `int_bike_presence`. |
+| `fct_workshop_visits` | 7 jours | Aligné sur `int_bike_presence`. |
+
+### Table — marts agrégés
+
+`mart_trip_stats`, `mart_station_occupancy`, `mart_bike_health_ranking`, `dim_date` sont recalculés intégralement à chaque run. Leur grain agrégé (< 100 k lignes) rend le coût marginal et élimine la gestion de fenêtres pour les rankings et rollups.
+
+## Détection des trajets
+
+Un trajet est détecté lorsqu'un vélo change d'état entre deux observations consécutives. Trois patterns sont couverts pour refléter la diversité des mouvements réels.
+
+### Pattern 1 — Changement de station
+
+```
+T=0    bike @ station A
+T=5    bike @ station B    →  trajet A → B
+```
+
+Le cas direct : un vélo emprunté à une station et rendu à une autre.
+
+### Pattern 2 — Absence temporaire, retour à la même station
+
+```
+T=0    bike @ station A
+T=5    bike absent de l'API
+T=10   bike @ station A    →  trajet A → A (gap > cadence × 1.5)
+```
+
+Un vélo emprunté puis rendu à la station de départ après un trajet en boucle. Détecté par un gap d'observation supérieur à `ingestion_cadence_minutes × 1.5` (≈ 7.5 min), qui distingue une absence réelle d'une simple présence continue.
+
+### Pattern 3 — Changement de `dock_position`
+
+```
+T=0    bike @ station A, dock 17
+T=5    bike @ station A, dock 18    →  trajet A → A (dock différent)
+```
+
+Un vélo retiré et re-docké sur un autre emplacement dans la même station entre deux cycles d'ingestion, sans trace de gap. Le changement de `dock_position` est une preuve matérielle d'un cycle emprunt-restitution.
+
+### Implémentation
+
+Dans `int_bike_transitions` :
+
+```sql
+where
+    arrival_station_id != departure_station_id
+    or gap_duration_s > cast({{ var('ingestion_cadence_minutes') }} * 60 * 1.5 as int64)
+    or (
+        departure_dock_position is not null
+        and arrival_dock_position is not null
+        and departure_dock_position != arrival_dock_position
+    )
+```
+
+La colonne `dock_position` est propagée depuis `stg_bikes` jusqu'à `fct_trips` pour exposer le détail aux consommateurs. `fct_trips` expose `is_same_station` comme flag dérivé.
+
+## Macros
+
+`macros/days_back_partitions.sql` — génère la liste d'expressions SQL pour `insert_overwrite` :
+
+```sql
+{{ days_back_partitions(7) }}
+-- [ timestamp_sub(timestamp_trunc(current_timestamp, day), interval 0 day),
+--   ...,
+--   timestamp_sub(timestamp_trunc(current_timestamp, day), interval 7 day) ]
+```
+
+`macros/generate_schema_name.sql` — convention projet pour que le nom de schéma défini par modèle (`+schema`) soit utilisé tel quel, sans préfixage par la target.
+
+## Tests et qualité
+
+### Tests dbt
+
+Tests génériques (`unique`, `not_null`, `accepted_values`, `relationships`) déclarés dans les `schema.yml` de chaque couche. Tests singuliers custom dans `tests/` (assertions métier spécifiques). Exécution via `dbt test`, intégrée au pipeline `dbt build`.
+
+### Lint SQL
+
+`sqlfluff` configuré via `.sqlfluff` à la racine du dépôt :
+
+```ini
+[sqlfluff]
+dialect = bigquery
+templater = jinja
+
+[sqlfluff:templater:jinja]
+apply_dbt_builtins = True
+load_macros_from_path = src/transform/macros
+```
+
+Le templater résout les macros projet pour pouvoir linter les fichiers contenant `{{ days_back_partitions(...) }}`.
+
+## Variables
+
+Définies dans `dbt_project.yml`, configurables via `--vars` à l'invocation.
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `workshop_threshold_hours` | 36 | Seuil au-delà duquel une absence est classifiée passage atelier. |
+| `short_trip_max_minutes` | 3 | Seuil sous lequel un trajet est flaggé `is_short`. Utilisé par `mart_bike_health_ranking`. |
+| `ingestion_cadence_minutes` | 5 | Cadence nominale des snapshots. Utilisé pour le pattern 2 de détection. |
+| `weight_battery` | 0.30 | Pondération du score batterie dans `mart_bike_health_ranking`. |
+| `weight_rating` | 0.25 | Pondération du score notation. |
+| `weight_short_trip` | 0.30 | Pondération du ratio trajets courts. |
+| `weight_block` | 0.15 | Pondération du flag blocage. |

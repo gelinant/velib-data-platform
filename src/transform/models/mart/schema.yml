@@ -154,7 +154,7 @@ models:
                 to: ref('stg_stations')
                 field: station_id
 
-  - name: mart_trip_stats
+  - name: agg_trip_stats
     description: >
       Trip statistics rolled up by hour-of-day, day-of-week and bike type.
       Outliers (duration <= 0 or >= workshop threshold) are excluded.
@@ -185,7 +185,7 @@ models:
       - name: short_trip_ratio
         description: Fraction of trips flagged is_short in the bucket.
 
-  - name: mart_bike_health_ranking
+  - name: agg_bike_health_ranking
     description: >
       Per-bike health score and rank. Score is a weighted combination of four
       penalty components, each in [0, 1] where 1 = worst:
@@ -225,7 +225,7 @@ models:
         tests:
           - not_null
 
-  - name: mart_station_occupancy
+  - name: agg_station_occupancy
     description: >
       Historical occupancy heatmap per station, bucketed by hour-of-day and
       day-of-week. Filter: is_installed AND is_renting to exclude closed

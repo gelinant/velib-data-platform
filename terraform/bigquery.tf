@@ -33,3 +33,12 @@ resource "google_bigquery_dataset" "mart" {
     env = var.environment
   }
 }
+
+resource "google_bigquery_dataset" "analytics" {
+  dataset_id = "analytics_velib"
+  location   = var.region
+
+  labels = {
+    env = var.environment
+  }
+}

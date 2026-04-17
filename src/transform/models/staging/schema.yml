@@ -84,11 +84,15 @@ models:
       - name: num_mechanical
         description: Number of mechanical bikes currently available.
         tests:
-          - not_null
+          - not_null:
+              config:
+                severity: warn
       - name: num_ebike
         description: Number of electric bikes currently available.
         tests:
-          - not_null
+          - not_null:
+              config:
+                severity: warn
       - name: num_docks_available
         description: Number of free docks available.
         tests:

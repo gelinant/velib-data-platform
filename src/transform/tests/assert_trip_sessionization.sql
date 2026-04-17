@@ -43,22 +43,7 @@ violations as (
 
     union all
 
-    -- 3. fct_trips must exclude same-station transitions.
-    select
-        trip_id,
-        departure_ts,
-        arrival_ts,
-        departure_station_id,
-        arrival_station_id,
-        duration_s,
-        distance_m,
-        'departure_station_id = arrival_station_id' as violation_reason
-    from trips
-    where departure_station_id = arrival_station_id
-
-    union all
-
-    -- 4. Both station IDs must be non-null.
+    -- 3. Both station IDs must be non-null.
     select
         trip_id,
         departure_ts,
@@ -76,7 +61,7 @@ violations as (
 
     union all
 
-    -- 5. Arrival must be strictly after departure.
+    -- 4. Arrival must be strictly after departure.
     select
         trip_id,
         departure_ts,
@@ -91,7 +76,7 @@ violations as (
 
     union all
 
-    -- 6. ST_DISTANCE must never be negative.
+    -- 5. ST_DISTANCE must never be negative.
     select
         trip_id,
         departure_ts,

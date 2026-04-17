@@ -2,7 +2,7 @@
     materialized='incremental',
     incremental_strategy='insert_overwrite',
     on_schema_change='fail',
-    partition_by={'field': 'metric_date', 'data_type': 'date', 'granularity': 'day'},
+    partition_by={'field': 'metric_date', 'data_type': 'timestamp', 'granularity': 'day'},
     partitions=days_back_partitions(7)
 ) }}
 
@@ -14,7 +14,7 @@ with trips as (
         is_same_station,
         is_short,
         is_electric,
-        date(departure_ts) as metric_date
+        timestamp(date(departure_ts)) as metric_date
     from {{ ref('fct_trips') }}
 
     {% if is_incremental() %}
@@ -45,7 +45,7 @@ trip_agg as (
 
 workshops as (
     select
-        date(disappeared_at) as metric_date,
+        timestamp(date(disappeared_at)) as metric_date,
         count(*) as workshop_visits_count,
         avg(gap_hours) as avg_workshop_gap_hours,
         approx_quantiles(gap_hours, 100)[offset(50)]

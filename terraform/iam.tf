@@ -46,6 +46,12 @@ resource "google_bigquery_dataset_iam_member" "pipeline_mart" {
   member     = "serviceAccount:${google_service_account.pipeline.email}"
 }
 
+resource "google_bigquery_dataset_iam_member" "pipeline_analytics" {
+  dataset_id = google_bigquery_dataset.analytics.dataset_id
+  role       = "roles/bigquery.dataEditor"
+  member     = "serviceAccount:${google_service_account.pipeline.email}"
+}
+
 # BigQuery: job user (needed to run queries)
 resource "google_project_iam_member" "pipeline_bq_job_user" {
   project = var.project_id

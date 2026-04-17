@@ -2,7 +2,7 @@
     materialized='incremental',
     incremental_strategy='insert_overwrite',
     on_schema_change='fail',
-    partition_by={'field': 'trip_date', 'data_type': 'date', 'granularity': 'day'},
+    partition_by={'field': 'trip_date', 'data_type': 'timestamp', 'granularity': 'day'},
     partitions=days_back_partitions(7),
     cluster_by=['bike_name']
 ) }}
@@ -10,7 +10,7 @@
 select
     bike_name,
     is_electric,
-    date(departure_ts) as trip_date,
+    timestamp(date(departure_ts)) as trip_date,
     count(*) as trip_count,
     sum(distance_m) as total_distance_m,
     sum(duration_s) as total_duration_s,

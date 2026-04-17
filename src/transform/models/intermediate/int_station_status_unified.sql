@@ -1,3 +1,12 @@
+{{ config(
+    materialized='incremental',
+    incremental_strategy='insert_overwrite',
+    on_schema_change='fail',
+    partition_by={'field': 'ingested_at', 'data_type': 'timestamp', 'granularity': 'day'},
+    partitions=days_back_partitions(1),
+    cluster_by=['station_id']
+) }}
+
 with gbfs as (
     select
         station_id,
@@ -12,9 +21,8 @@ with gbfs as (
     from {{ ref('stg_station_status_gbfs') }}
 
     {% if is_incremental() %}
-        where ingested_at >= (
-            select timestamp_sub(max(this_table.ingested_at), interval 1 day)
-            from {{ this }} as this_table
+        where ingested_at >= timestamp_sub(
+            timestamp_trunc(current_timestamp, day), interval 1 day
         )
     {% endif %}
 ),
@@ -38,9 +46,8 @@ velib as (
     from {{ ref('stg_station_status_velib') }}
 
     {% if is_incremental() %}
-        where ingested_at >= (
-            select timestamp_sub(max(this_table.ingested_at), interval 1 day)
-            from {{ this }} as this_table
+        where ingested_at >= timestamp_sub(
+            timestamp_trunc(current_timestamp, day), interval 1 day
         )
     {% endif %}
 )

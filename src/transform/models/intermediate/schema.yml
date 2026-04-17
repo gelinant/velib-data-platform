@@ -6,16 +6,6 @@ models:
       Per-bike time series with lag/lead over station_id and ingested_at,
       partitioned by bike_name. Incremental with a 7-day lookback so window
       functions stay correct at the partition boundary. Source: stg_bikes.
-    config:
-      materialized: incremental
-      incremental_strategy: merge
-      on_schema_change: fail
-      unique_key: ['bike_name', 'ingested_at']
-      partition_by:
-        field: ingested_at
-        data_type: timestamp
-        granularity: day
-      cluster_by: ['bike_name']
     columns:
       - name: bike_name
         description: Bike identifier.
@@ -29,14 +19,23 @@ models:
         description: Station where the bike is currently observed.
         tests:
           - not_null
+      - name: dock_position
+        description: >
+          Dock slot number at the station. Null when not reported.
+          A change in dock_position between consecutive pings at the same
+          station is treated as a same-station round trip.
       - name: bike_electric
         description: True for ebikes.
       - name: prev_station_id
         description: Previous observed station (null on first ping).
+      - name: prev_dock_position
+        description: Previous dock slot (null on first ping).
       - name: prev_ingested_at
         description: Previous ingestion timestamp (null on first ping).
       - name: next_station_id
         description: Next observed station (null on last ping seen so far).
+      - name: next_dock_position
+        description: Next dock slot (null on last ping seen so far).
       - name: next_ingested_at
         description: >
           Next ingestion timestamp (null on last ping seen so far).
@@ -45,11 +44,15 @@ models:
 
   - name: int_bike_transitions
     description: >
-      One row per bike disappearance event (gap between two consecutive
-      presences). Classified as 'trip' (gap < workshop_threshold_hours) or
-      'workshop' (gap >= threshold). Open transitions (no reappearance yet)
-      are filtered out: they will be inserted on a later run once the bike
-      is observed again.
+      One row per bike movement event between two consecutive presences.
+      Includes: (a) moves to a different station, (b) same-station gaps
+      longer than ingestion_cadence_minutes × 1.5 (bike disappeared and came
+      back to the same station), (c) same-station dock changes (bike taken
+      out and re-docked at a different slot within the same ingestion cycle).
+      Classified as 'trip' (gap < workshop_threshold_hours) or 'workshop'
+      (gap >= threshold). Open transitions (no reappearance yet) are
+      filtered out: they will be inserted on a later run once the bike is
+      observed again.
     columns:
       - name: transition_id
         description: Surrogate key on (bike_name, disappeared_at).
@@ -65,9 +68,15 @@ models:
         tests:
           - not_null
       - name: arrival_station_id
-        description: Station where the bike reappeared after the gap.
+        description: >
+          Station where the bike reappeared after the gap. May equal
+          departure_station_id for same-station round trips.
         tests:
           - not_null
+      - name: departure_dock_position
+        description: Dock slot at departure (nullable).
+      - name: arrival_dock_position
+        description: Dock slot at arrival (nullable).
       - name: disappeared_at
         description: Last ingestion timestamp the bike was observed before the gap.
         tests:
@@ -149,16 +158,6 @@ models:
       station_code ↔ station_id and exact ingested_at match.
       Velib columns are null when the Velib feed did not produce a matching
       ingestion run. Adds derived fill_ratio, is_empty, is_full.
-    config:
-      materialized: incremental
-      incremental_strategy: merge
-      on_schema_change: fail
-      unique_key: ['station_id', 'ingested_at']
-      partition_by:
-        field: ingested_at
-        data_type: timestamp
-        granularity: day
-      cluster_by: ['station_id']
     columns:
       - name: station_id
         description: Numeric station identifier from GBFS.

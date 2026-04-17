@@ -1,0 +1,165 @@
+version: 2
+
+models:
+  - name: app_daily_kpis
+    description: >
+      One row per day with key platform metrics. Aggregates trips, workshops,
+      and fleet activity. Consumed by the Streamlit header KPIs and temporal
+      charts.
+    columns:
+      - name: metric_date
+        description: Calendar date of the metrics.
+        tests:
+          - unique
+          - not_null
+      - name: total_trips
+        description: Total trips detected on this day.
+        tests:
+          - not_null
+      - name: active_bikes
+        description: Distinct bikes that completed at least one trip.
+        tests:
+          - not_null
+      - name: avg_duration_s
+        description: Mean trip duration in seconds.
+      - name: median_duration_s
+        description: Approximate median trip duration in seconds.
+      - name: total_distance_m
+        description: Sum of straight-line distances for all trips.
+      - name: avg_distance_m
+        description: Mean straight-line distance per trip.
+      - name: short_trip_count
+        description: Trips shorter than var('short_trip_max_minutes').
+        tests:
+          - not_null
+      - name: short_trip_ratio
+        description: Fraction of trips flagged as short.
+      - name: same_station_count
+        description: Trips where departure = arrival station.
+        tests:
+          - not_null
+      - name: same_station_ratio
+        description: Fraction of same-station trips.
+      - name: electric_trip_count
+        description: Trips on electric bikes.
+        tests:
+          - not_null
+      - name: electric_trip_ratio
+        description: Fraction of trips on electric bikes.
+      - name: workshop_visits_count
+        description: Workshop visits that started on this day.
+        tests:
+          - not_null
+      - name: avg_workshop_gap_hours
+        description: Mean workshop absence duration in hours.
+      - name: median_workshop_gap_hours
+        description: Approximate median workshop absence in hours.
+
+  - name: app_bike_daily_summary
+    description: >
+      One row per (bike, date). Aggregated trip stats per bike per day.
+      Consumed by "vélo voyageur du jour", per-bike history, and daily
+      leaderboard screens.
+    columns:
+      - name: bike_name
+        description: Bike identifier.
+        tests:
+          - not_null
+      - name: trip_date
+        description: Calendar date.
+        tests:
+          - not_null
+      - name: is_electric
+        description: True for electric bikes.
+        tests:
+          - not_null
+      - name: trip_count
+        description: Number of trips completed by this bike on this day.
+        tests:
+          - not_null
+      - name: total_distance_m
+        description: Sum of straight-line distances.
+      - name: total_duration_s
+        description: Sum of trip durations in seconds.
+      - name: avg_duration_s
+        description: Mean trip duration in seconds.
+      - name: short_trip_count
+        description: Trips shorter than var('short_trip_max_minutes').
+      - name: same_station_count
+        description: Trips where departure = arrival station.
+
+  - name: app_station_volatility
+    description: >
+      One row per station. Measures fill_ratio variability over time. Used
+      to rank stations from most volatile to most stable. Only includes
+      stations that are installed and renting with valid fill_ratio.
+    columns:
+      - name: station_id
+        description: Station identifier.
+        tests:
+          - unique
+          - not_null
+      - name: sample_count
+        description: Number of observations used for the computation.
+        tests:
+          - not_null
+      - name: avg_fill_ratio
+        description: Mean fill_ratio across all observations.
+      - name: stddev_fill_ratio
+        description: Standard deviation of fill_ratio.
+      - name: min_fill_ratio
+        description: Minimum fill_ratio observed.
+      - name: max_fill_ratio
+        description: Maximum fill_ratio observed.
+      - name: pct_empty
+        description: Fraction of observations where the station was empty.
+      - name: pct_full
+        description: Fraction of observations where the station was full.
+      - name: volatility_rank
+        description: Dense rank by stddev descending (1 = most volatile).
+        tests:
+          - not_null
+      - name: stability_rank
+        description: Dense rank by stddev ascending (1 = most stable).
+        tests:
+          - not_null
+
+  - name: app_bike_current_state
+    description: >
+      Point-in-time state of each bike with its last known station. View on
+      top of int_bike_latest joined with stg_stations. Used for "where is
+      my bike" and current fleet overview.
+    columns:
+      - name: bike_name
+        description: Bike identifier.
+        tests:
+          - unique
+          - not_null
+      - name: bike_electric
+        description: True for electric bikes.
+        tests:
+          - not_null
+      - name: bike_rate
+        description: User rating (1-5 scale).
+      - name: number_of_rates
+        description: Number of user ratings received.
+      - name: bike_battery_level
+        description: Battery level for ebikes (0_SUR_3 to 3_SUR_3).
+      - name: bike_block_cause
+        description: Block cause if the bike is blocked, null otherwise.
+      - name: last_seen_at
+        description: Timestamp of the most recent observation.
+        tests:
+          - not_null
+      - name: station_id
+        description: Station where the bike was last observed.
+        tests:
+          - not_null
+      - name: station_name
+        description: Human-readable station name.
+        tests:
+          - not_null
+      - name: latitude
+        description: Station latitude.
+      - name: longitude
+        description: Station longitude.

@@ -17,6 +17,9 @@ models:
     mart:
       +materialized: table
       +schema: mart_velib
+    analytics:
+      +materialized: table
+      +schema: analytics_velib
 
 vars:
   workshop_threshold_hours: 36

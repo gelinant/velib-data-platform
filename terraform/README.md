@@ -12,7 +12,7 @@ L'objectif est qu'un projet GCP vierge puisse être provisionné intégralement 
 | `variables.tf` | Variables d'entrée (project_id, region, environment, scheduler_cron…). |
 | `versions.tf` | Versions minimales requises (Terraform ≥ 1.5, provider Google). |
 | `apis.tf` | Activation des APIs GCP nécessaires (Cloud Run, Workflows, BigQuery, Artifact Registry, Secret Manager, Cloud Scheduler). |
-| `bigquery.tf` | Datasets `raw_velib`, `staging_velib`, `intermediate_velib`, `mart_velib`. |
+| `bigquery.tf` | Datasets `raw_velib`, `staging_velib`, `intermediate_velib`, `mart_velib`, `analytics_velib`. |
 | `storage.tf` | Bucket GCS pour le landing des payloads bruts. |
 | `cloud_run.tf` | Artifact Registry Docker + Cloud Run Jobs `velib-extract` et `velib-dbt`. |
 | `workflows.tf` | Workflow `velib-elt-pipeline` qui enchaîne extract → dbt. |
@@ -26,14 +26,15 @@ L'objectif est qu'un projet GCP vierge puisse être provisionné intégralement 
 
 ### Datasets BigQuery
 
-Quatre datasets indépendants, tous localisés dans la même région pour éviter les transferts inter-régions :
+Cinq datasets indépendants, tous localisés dans la même région pour éviter les transferts inter-régions :
 
 - `raw_velib` : tables append-only alimentées par le job extract.
 - `staging_velib` : couche de typage dbt.
 - `intermediate_velib` : couche intermédiaire dbt.
-- `mart_velib` : couche analytique dbt.
+- `mart_velib` : couche analytique métier dbt (faits, dimensions, agrégats Kimball).
+- `analytics_velib` : projections pré-agrégées pour le dashboard Streamlit (`app_*`).
 
-La séparation physique permet d'attribuer des permissions par couche (lecture seule sur raw pour les analystes par exemple).
+La séparation physique permet d'attribuer des permissions par couche (lecture seule sur raw pour les analystes, lecture seule sur analytics pour l'app Streamlit).
 
 ### Storage
 
@@ -50,7 +51,7 @@ Deux jobs éphémères, différenciés par leur `command` :
 | Job | Commande | Rôle |
 |---|---|---|
 | `velib-extract` | `python -m src.pipeline` | Extraction HTTP + upload GCS + chargement BigQuery |
-| `velib-dbt` | `dbt build --project-dir src/transform` | Run + tests des modèles dbt |
+| `velib-dbt` | `dbt build --project-dir src/transform --profiles-dir src/transform` | Run + tests des modèles dbt |
 
 Les deux pointent sur la même image. Variables d'environnement : `GCP_PROJECT`, `RAW_BUCKET_NAME`, `BQ_DATASET_RAW` ; secrets Vélib injectés via Secret Manager.
 
@@ -73,7 +74,7 @@ Principe de moindre privilège : un compte de service par rôle fonctionnel, per
 | Compte de service | Rôles principaux | Utilisation |
 |---|---|---|
 | `extract-sa` | Storage Object Admin (bucket raw), BigQuery Data Editor (raw_velib), Secret Accessor | Job `velib-extract` |
-| `dbt-sa` | BigQuery Data Editor (staging, intermediate, mart), BigQuery Data Viewer (raw) | Job `velib-dbt` |
+| `dbt-sa` | BigQuery Data Editor (staging, intermediate, mart, analytics), BigQuery Data Viewer (raw) | Job `velib-dbt` |
 | `orchestrator-sa` | Cloud Run Invoker, Workflows Invoker | Scheduler → Workflow → Cloud Run Jobs |
 | `ci-sa` | Artifact Registry Writer | Push des images Docker depuis la CI ou en local |
 

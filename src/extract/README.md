@@ -14,26 +14,11 @@ Les deux premières sources sont standardisées (spécification GBFS) et servent
 
 ## Architecture de l'extraction
 
-```
-┌─────────────────┐
-│ Source HTTP     │
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐    appel unique par source et par run
-│ fetch()         │    retourne le JSON natif, aucune transformation
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐    upload(gcs_client, bucket, data, table, now)
-│ load/gcs.py     │
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────────────────────────────┐
-│ gs://<bucket>/<table>/<YYYY-MM-DD>/     │
-│   <HH-MM-SS>.json                       │
-└─────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    source["Source HTTP"] --> fetch["fetch()\nJSON natif, aucune transformation"]
+    fetch --> gcs["load/gcs.py\nupload(gcs_client, bucket, data, table, now)"]
+    gcs --> bucket["gs://bucket/table/YYYY-MM-DD/\nHH-MM-SS.json"]
 ```
 
 Chaque run capture `now = datetime.now(UTC)` une seule fois, utilisé comme nom de fichier (`HH-MM-SS.json`), préfixe de dossier (`YYYY-MM-DD/`) et clé `ingested_at` injectée dans le payload avant upload. Cette atomicité garantit que tous les snapshots d'un même run partagent exactement le même timestamp.

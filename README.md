@@ -15,31 +15,18 @@ Un snapshot complet du parc est capturé toutes les 5 minutes (~1 400 stations, 
 
 ## Architecture
 
-```
-             Cloud Scheduler (cron */5min)
-                      │
-                      ▼
-             Cloud Workflows
-                      │
-          ┌───────────┴───────────┐
-          ▼                       ▼
-  ┌───────────────┐       ┌───────────────┐
-  │ Cloud Run Job │       │ Cloud Run Job │
-  │ velib-extract │       │ velib-dbt     │
-  └───────┬───────┘       └───────┬───────┘
-          │                       │
-          ▼                       │
-  ┌──────────────┐                │
-  │ GCS landing  │                │
-  │ (raw JSON)   │                │
-  └──────┬───────┘                │
-         │                        │
-         ▼                        │
-  ┌──────────────────────────────────┐
-  │ BigQuery                         │
-  │ raw → staging → intermediate     │
-  │       → mart                     │
-  └──────────────────────────────────┘
+```mermaid
+flowchart TD
+    scheduler["Cloud Scheduler\n(cron */5min)"] --> workflows["Cloud Workflows"]
+    workflows --> extract["Cloud Run Job\nvelib-extract"]
+    workflows --> dbt["Cloud Run Job\nvelib-dbt"]
+    extract --> gcs["GCS landing\n(raw JSON)"]
+    gcs --> bq_raw["BigQuery raw"]
+    bq_raw --> bq_staging["staging"]
+    bq_staging --> bq_int["intermediate"]
+    bq_int --> bq_mart["mart"]
+    bq_mart --> bq_analytics["analytics"]
+    dbt -.-> bq_staging
 ```
 
 Deux Cloud Run Jobs enchaînés par un Workflow, déclenchés toutes les 5 minutes par Cloud Scheduler. Extraction et chargement en Python, transformation en dbt. L'ensemble de l'infrastructure est décrit en Terraform.
@@ -80,7 +67,7 @@ Chaque dossier principal dispose de sa propre documentation détaillée :
 
 - **[src/extract/README.md](src/extract/README.md)** — sources ingérées, design de l'extraction.
 - **[src/load/README.md](src/load/README.md)** — stratégie de chargement BigQuery, partitionnement.
-- **[src/transform/README.md](src/transform/README.md)** — modélisation dbt (staging → mart), stratégies de matérialisation, logique de détection des trajets.
+- **[src/transform/README.md](src/transform/README.md)** — modélisation dbt (staging → mart → analytics), stratégies de matérialisation, logique de détection des trajets.
 - **[terraform/README.md](terraform/README.md)** — ressources GCP provisionnées, comptes de service, IAM.
 
 ## Principes d'architecture

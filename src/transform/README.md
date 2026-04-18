@@ -8,6 +8,7 @@ Projet dbt responsable de la transformation analytique : structure les données 
 - [Staging](#staging)
 - [Intermediate](#intermediate)
 - [Mart](#mart)
+- [Analytics](#analytics)
 - [Stratégies de matérialisation](#stratégies-de-matérialisation)
 - [Détection des trajets](#détection-des-trajets)
 - [Macros](#macros)
@@ -18,17 +19,13 @@ Projet dbt responsable de la transformation analytique : structure les données 
 
 Isolation physique par dataset BigQuery — chaque couche expose ses objets dans un dataset dédié, séparant les responsabilités et simplifiant la gestion des permissions.
 
-```
-raw_velib           (append-only, tables chargées par le job extract)
-    │
-    ▼
-staging_velib       (stg_*)       typage, dédup, projection par source
-    │
-    ▼
-intermediate_velib  (int_*)       jointures, fenêtres, enrichissements
-    │
-    ▼
-mart_velib          (fct_*, mart_*, dim_*)  couche analytique exposée
+```mermaid
+flowchart TD
+    raw["raw_velib\n(append-only)"] --> staging["staging_velib\n(stg_*)"]
+    staging --> int["intermediate_velib\n(int_*)"]
+    int --> mart["mart_velib\n(fct_*, agg_*, dim_*)"]
+    mart --> analytics["analytics_velib\n(app_*)"]
+    int --> analytics
 ```
 
 Le mapping dataset ↔ schéma dbt est configuré dans `dbt_project.yml` :
@@ -39,6 +36,7 @@ models:
     staging:      { +schema: staging_velib }
     intermediate: { +schema: intermediate_velib }
     mart:         { +schema: mart_velib }
+    analytics:    { +schema: analytics_velib }
 ```
 
 ## Staging
@@ -77,23 +75,46 @@ Couche analytique exposée. Chaque mart répond à une famille de questions mét
 | `dim_date` | 1 ligne / jour | Spine calendaire pour remplir les jours sans événements dans les rollups. |
 | `fct_trips` | 1 trajet détecté | Fait trajets, enrichi de `distance_m`, `is_same_station`, `is_short`. |
 | `fct_workshop_visits` | 1 passage atelier | Vélos absents ≥ 36h puis revus. |
-| `mart_trip_stats` | (heure × jour × type) | Stats descriptives (compte, moyenne, médiane, ratio trajets courts). |
-| `mart_station_occupancy` | (station × heure × jour) | Heatmap d'occupation horaire. |
-| `mart_bike_health_ranking` | 1 vélo | Score de santé composite et classement des vélos à problème. |
+| `agg_trip_stats` | (heure × jour × type) | Stats descriptives (compte, moyenne, médiane, ratio trajets courts). |
+| `agg_station_occupancy` | (station × heure × jour) | Heatmap d'occupation horaire. |
+| `agg_bike_health_ranking` | 1 vélo | Score de santé composite et classement des vélos à problème. |
 
 ### Lignage complet
 
-```
-stg_stations ──┬─► int_station_status_unified ─► mart_station_occupancy
-stg_station_status_gbfs ──┤
-stg_station_status_velib ─┘
+```mermaid
+flowchart LR
+    stg_stations --> int_station_status_unified
+    stg_station_status_gbfs --> int_station_status_unified
+    stg_station_status_velib --> int_station_status_unified
+    int_station_status_unified --> agg_station_occupancy
+    int_station_status_unified --> app_station_volatility
 
-stg_bikes ─┬─► int_bike_latest ────────────────────┐
-           │                                       ├─► mart_bike_health_ranking
-           └─► int_bike_presence ─► int_bike_transitions ─┬─► fct_trips ─┬─► mart_trip_stats
-                                                          │              └─► int_bike_trip_summary ─┘
-                                                          └─► fct_workshop_visits
+    stg_bikes --> int_bike_latest --> app_bike_current_state
+    int_bike_latest --> agg_bike_health_ranking
+    stg_bikes --> int_bike_presence --> int_bike_transitions
+
+    int_bike_transitions --> fct_trips
+    int_bike_transitions --> fct_workshop_visits
+
+    fct_trips --> agg_trip_stats
+    fct_trips --> int_bike_trip_summary --> agg_bike_health_ranking
+    fct_trips --> app_daily_kpis
+    fct_trips --> app_bike_daily_summary
+    fct_workshop_visits --> app_daily_kpis
 ```
+
+## Analytics
+
+Couche applicative dédiée au dashboard Streamlit. Les modèles `app_*` sont des projections pré-agrégées optimisées pour un consommateur spécifique — ils ne modélisent pas un concept métier mais servent une interface.
+
+| Modèle | Grain | Matérialisation | Finalité |
+|---|---|---|---|
+| `app_daily_kpis` | 1 ligne / jour | incremental (7j lookback) | KPIs quotidiens (trajets, ateliers, flotte active). |
+| `app_bike_daily_summary` | 1 ligne / vélo / jour | incremental (7j lookback) | Historique par vélo, leaderboard journalier. |
+| `app_station_volatility` | 1 ligne / station | table | Classement des stations par volatilité / stabilité du `fill_ratio`. |
+| `app_bike_current_state` | 1 ligne / vélo | view | Dernier état connu de chaque vélo avec sa station. |
+
+Convention de nommage : le préfixe `app_` distingue ces projections applicatives des marts métier Kimball (`fct_`, `agg_`, `dim_`). Les deux conventions cohabitent dans des datasets séparés (`mart_velib` vs `analytics_velib`).
 
 ## Stratégies de matérialisation
 
@@ -141,7 +162,7 @@ Fenêtres retenues :
 
 ### Table — marts agrégés
 
-`mart_trip_stats`, `mart_station_occupancy`, `mart_bike_health_ranking`, `dim_date` sont recalculés intégralement à chaque run. Leur grain agrégé (< 100 k lignes) rend le coût marginal et élimine la gestion de fenêtres pour les rankings et rollups.
+`agg_trip_stats`, `agg_station_occupancy`, `agg_bike_health_ranking`, `app_station_volatility`, `dim_date` sont recalculés intégralement à chaque run. Leur grain agrégé (< 100 k lignes) rend le coût marginal et élimine la gestion de fenêtres pour les rankings et rollups.
 
 ## Détection des trajets
 
@@ -234,9 +255,9 @@ Définies dans `dbt_project.yml`, configurables via `--vars` à l'invocation.
 | Variable | Défaut | Rôle |
 |---|---|---|
 | `workshop_threshold_hours` | 36 | Seuil au-delà duquel une absence est classifiée passage atelier. |
-| `short_trip_max_minutes` | 3 | Seuil sous lequel un trajet est flaggé `is_short`. Utilisé par `mart_bike_health_ranking`. |
+| `short_trip_max_minutes` | 3 | Seuil sous lequel un trajet est flaggé `is_short`. Utilisé par `agg_bike_health_ranking`. |
 | `ingestion_cadence_minutes` | 5 | Cadence nominale des snapshots. Utilisé pour le pattern 2 de détection. |
-| `weight_battery` | 0.30 | Pondération du score batterie dans `mart_bike_health_ranking`. |
+| `weight_battery` | 0.30 | Pondération du score batterie dans `agg_bike_health_ranking`. |
 | `weight_rating` | 0.25 | Pondération du score notation. |
 | `weight_short_trip` | 0.30 | Pondération du ratio trajets courts. |
 | `weight_block` | 0.15 | Pondération du flag blocage. |

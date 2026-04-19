@@ -10,6 +10,7 @@ RUN uv sync --frozen --no-dev --no-install-project --extra app
 COPY src/ src/
 
 ENV PATH="/app/.venv/bin:$PATH"
+ENV PYTHONPATH="/app"
 
 EXPOSE 8080
 CMD ["streamlit", "run", "src/app/main.py", "--server.port=8080", "--server.address=0.0.0.0", "--server.headless=true"]

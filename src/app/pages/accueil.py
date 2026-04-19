@@ -80,12 +80,6 @@ if star:
 
 with st.container(border=True):
     st.subheader("Le brassage nocturne")
-    st.markdown(
-        "La nuit, plus de **90 %** des mouvements détectés sont du "
-        "brassage de dock — pas des trajets réels. "
-        "Le matin (5h–9h) et le soir (17h–20h), "
-        "le ratio tombe sous 10 %."
-    )
 
     hourly = hourly_pattern()
     if hourly:

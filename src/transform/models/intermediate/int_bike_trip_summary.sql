@@ -9,4 +9,5 @@ select
         current_timestamp(), max(arrival_ts), hour
     ) as hours_since_last_trip
 from {{ ref('fct_trips') }}
+where departure_ts >= timestamp_sub(current_timestamp(), interval 90 day)
 group by bike_name

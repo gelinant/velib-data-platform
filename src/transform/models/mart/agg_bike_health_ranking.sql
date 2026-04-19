@@ -1,3 +1,5 @@
+{{ config(tags=['daily']) }}
+
 with scored as (
     select
         latest.bike_name,

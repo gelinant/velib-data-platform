@@ -1,3 +1,5 @@
+{{ config(tags=['daily']) }}
+
 with clean_trips as (
     select
         is_electric,
@@ -8,7 +10,8 @@ with clean_trips as (
         extract(dayofweek from departure_ts) as day_of_week
     from {{ ref('fct_trips') }}
     where
-        duration_s > 0
+        departure_ts >= timestamp_sub(current_timestamp(), interval 365 day)
+        and duration_s > 0
         and duration_s < {{ var('workshop_threshold_hours') }} * 3600
 )
 

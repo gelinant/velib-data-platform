@@ -84,7 +84,56 @@ resource "google_cloud_run_v2_job" "dbt" {
     template {
       containers {
         image   = local.image
-        command = ["dbt", "build", "--project-dir", "src/transform", "--profiles-dir", "src/transform"]
+        command = ["dbt", "build", "--exclude", "tag:daily", "--project-dir", "src/transform", "--profiles-dir", "src/transform"]
+
+        env {
+          name  = "GCP_PROJECT"
+          value = var.project_id
+        }
+        env {
+          name  = "BQ_LOCATION"
+          value = var.region
+        }
+        env {
+          name  = "BQ_DATASET_RAW"
+          value = google_bigquery_dataset.raw.dataset_id
+        }
+        env {
+          name  = "BQ_DATASET_STAGING"
+          value = google_bigquery_dataset.staging.dataset_id
+        }
+        env {
+          name  = "BQ_DATASET_MART"
+          value = google_bigquery_dataset.mart.dataset_id
+        }
+
+        resources {
+          limits = {
+            cpu    = "1"
+            memory = "512Mi"
+          }
+        }
+      }
+
+      service_account = google_service_account.pipeline.email
+      timeout         = "300s"
+      max_retries     = 0
+    }
+  }
+
+  depends_on = [google_project_service.apis]
+}
+
+# Cloud Run Job: dbt daily aggregates (tag:daily)
+resource "google_cloud_run_v2_job" "dbt_daily" {
+  name     = "velib-dbt-daily"
+  location = var.region
+
+  template {
+    template {
+      containers {
+        image   = local.image
+        command = ["dbt", "build", "--select", "tag:daily", "--project-dir", "src/transform", "--profiles-dir", "src/transform"]
 
         env {
           name  = "GCP_PROJECT"

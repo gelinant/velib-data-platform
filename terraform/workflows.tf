@@ -39,3 +39,35 @@ resource "google_workflows_workflow" "elt_pipeline" {
 
   depends_on = [google_project_service.apis]
 }
+
+resource "google_workflows_workflow" "dbt_daily" {
+  name            = "velib-dbt-daily"
+  region          = var.region
+  description     = "Daily dbt aggregates (tag:daily) - runs twice a day"
+  service_account = google_service_account.orchestrator.id
+
+  source_contents = yamlencode({
+    main = {
+      steps = [
+        {
+          transform_daily = {
+            call = "googleapis.run.v2.projects.locations.jobs.run"
+            args = {
+              name = google_cloud_run_v2_job.dbt_daily.id
+            }
+            result = "transform_result"
+          }
+        },
+        {
+          return_result = {
+            return = {
+              transform = "$${transform_result}"
+            }
+          }
+        },
+      ]
+    }
+  })
+
+  depends_on = [google_project_service.apis]
+}

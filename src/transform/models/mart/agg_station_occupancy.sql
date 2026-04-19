@@ -1,3 +1,5 @@
+{{ config(tags=['daily']) }}
+
 select
     station_id,
     extract(hour from ingested_at) as hour_of_day,
@@ -8,6 +10,7 @@ select
     safe_divide(countif(is_full), count(*)) as pct_full
 from {{ ref('int_station_status_unified') }}
 where
-    is_installed
+    ingested_at >= timestamp_sub(current_timestamp(), interval 90 day)
+    and is_installed
     and is_renting
 group by station_id, hour_of_day, day_of_week

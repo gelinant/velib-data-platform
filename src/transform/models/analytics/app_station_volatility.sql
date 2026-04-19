@@ -1,3 +1,5 @@
+{{ config(tags=['daily']) }}
+
 select
     station_id,
     count(*) as sample_count,
@@ -10,5 +12,9 @@ select
     dense_rank() over (order by stddev(fill_ratio) desc) as volatility_rank,
     dense_rank() over (order by stddev(fill_ratio) asc) as stability_rank
 from {{ ref('int_station_status_unified') }}
-where is_installed and is_renting and fill_ratio is not null
+where
+    ingested_at >= timestamp_sub(current_timestamp(), interval 90 day)
+    and is_installed
+    and is_renting
+    and fill_ratio is not null
 group by station_id

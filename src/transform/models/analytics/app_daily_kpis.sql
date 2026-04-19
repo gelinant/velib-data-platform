@@ -12,7 +12,7 @@ with trips as (
         duration_s,
         distance_m,
         is_same_station,
-
+        is_dock_shuffle,
         is_electric,
         timestamp(date(departure_ts)) as metric_date
     from {{ ref('fct_trips') }}
@@ -29,7 +29,7 @@ trip_agg as (
         metric_date,
         count(*) as total_movements,
         countif(not is_same_station) as real_trips,
-        countif(is_same_station) as dock_shuffles,
+        countif(is_dock_shuffle) as dock_shuffles,
         count(distinct bike_name) as active_bikes,
         avg(if(not is_same_station, duration_s, null))
             as avg_duration_s,
@@ -40,7 +40,7 @@ trip_agg as (
         avg(if(not is_same_station, distance_m, null))
             as avg_distance_m,
         safe_divide(
-            countif(is_same_station), count(*)
+            countif(is_dock_shuffle), count(*)
         ) as dock_shuffle_ratio,
         countif(is_electric and not is_same_station)
             as electric_trip_count,

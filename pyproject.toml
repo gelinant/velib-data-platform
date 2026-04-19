@@ -23,6 +23,13 @@ packages = ["src"]
 [project.scripts]
 velib-extract = "src.pipeline:main"
 
+[project.optional-dependencies]
+app = [
+    "streamlit>=1.39",
+    "pandas>=2.2",
+    "google-cloud-bigquery>=3.17",
+]
+
 [dependency-groups]
 dev = [
     "ruff>=0.11",

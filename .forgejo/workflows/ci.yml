@@ -22,7 +22,7 @@ jobs:
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --extra app
 
       - name: Ruff lint
         run: uv run ruff check src/
@@ -61,9 +61,16 @@ jobs:
             -u _json_key --password-stdin \
             ${{ secrets.GCP_REGION }}-docker.pkg.dev
 
-      - name: Build and push Docker image
+      - name: Build and push pipeline image
         run: |
           IMAGE="${{ secrets.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT }}/velib-platform/velib-pipeline"
           docker build -t "${IMAGE}:latest" -t "${IMAGE}:${{ github.sha }}" .
+          docker push "${IMAGE}:latest"
+          docker push "${IMAGE}:${{ github.sha }}"
+
+      - name: Build and push app image
+        run: |
+          IMAGE="${{ secrets.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT }}/velib-platform/velib-app"
+          docker build -f Dockerfile.app -t "${IMAGE}:latest" -t "${IMAGE}:${{ github.sha }}" .
           docker push "${IMAGE}:latest"
           docker push "${IMAGE}:${{ github.sha }}"

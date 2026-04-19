@@ -73,7 +73,7 @@ Couche analytique exposée. Chaque mart répond à une famille de questions mét
 | Modèle | Grain | Finalité |
 |---|---|---|
 | `dim_date` | 1 ligne / jour | Spine calendaire pour remplir les jours sans événements dans les rollups. |
-| `fct_trips` | 1 trajet détecté | Fait trajets, enrichi de `distance_m`, `is_same_station`, `is_short`. |
+| `fct_trips` | 1 trajet détecté | Fait trajets, enrichi de `distance_m`, `is_same_station`, `is_dock_shuffle`. |
 | `fct_workshop_visits` | 1 passage atelier | Vélos absents ≥ 36h puis revus. |
 | `agg_trip_stats` | (heure × jour × type) | Stats descriptives (compte, moyenne, médiane, ratio trajets courts). |
 | `agg_station_occupancy` | (station × heure × jour) | Heatmap d'occupation horaire. |
@@ -255,9 +255,9 @@ Définies dans `dbt_project.yml`, configurables via `--vars` à l'invocation.
 | Variable | Défaut | Rôle |
 |---|---|---|
 | `workshop_threshold_hours` | 36 | Seuil au-delà duquel une absence est classifiée passage atelier. |
-| `short_trip_max_minutes` | 3 | Seuil sous lequel un trajet est flaggé `is_short`. Utilisé par `agg_bike_health_ranking`. |
-| `ingestion_cadence_minutes` | 5 | Cadence nominale des snapshots. Utilisé pour le pattern 2 de détection. |
-| `weight_battery` | 0.30 | Pondération du score batterie dans `agg_bike_health_ranking`. |
-| `weight_rating` | 0.25 | Pondération du score notation. |
-| `weight_short_trip` | 0.30 | Pondération du ratio trajets courts. |
-| `weight_block` | 0.15 | Pondération du flag blocage. |
+| `ingestion_cadence_minutes` | 5 | Cadence nominale des snapshots. Utilisé pour la détection de trajets et le seuil dock shuffle (2 cycles). |
+| `weight_battery` | 0.25 | Pondération du score batterie dans `agg_bike_health_ranking`. |
+| `weight_rating` | 0.20 | Pondération du score notation. |
+| `weight_same_station` | 0.20 | Pondération du ratio retours même station. |
+| `weight_idle` | 0.15 | Pondération de l'inactivité (heures depuis le dernier trajet). |
+| `weight_block` | 0.20 | Pondération du flag blocage. |

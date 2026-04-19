@@ -46,7 +46,11 @@ select
         st_geogpoint(arrival.longitude, arrival.latitude)
     ) as distance_m,
     trips.departure_station_id = trips.arrival_station_id as is_same_station,
-    trips.duration_s < ({{ var('short_trip_max_minutes') }} * 60) as is_short
+    (trips.departure_station_id = trips.arrival_station_id)
+    and (
+        trips.departure_dock_position = trips.arrival_dock_position
+        or trips.duration_s < {{ var('ingestion_cadence_minutes') }} * 60 * 2.5
+    ) as is_dock_shuffle
 from trips
 inner join {{ ref('stg_stations') }} as departure
     on trips.departure_station_id = departure.station_id

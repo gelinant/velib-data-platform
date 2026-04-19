@@ -14,8 +14,13 @@ with scored as (
             when latest.number_of_rates < 3 then 0.0
             else greatest(0.0, 1.0 - latest.bike_rate / 5.0)
         end as rating_score,
-        coalesce(trips.short_trip_ratio, 0.0) as short_trip_score,
-        if(latest.bike_block_cause is not null, 1.0, 0.0) as block_score
+        coalesce(trips.same_station_ratio, 0.0) as same_station_score,
+        least(
+            coalesce(trips.hours_since_last_trip, 0) / 168.0, 1.0
+        ) as idle_score,
+        if(
+            latest.bike_block_cause is not null, 1.0, 0.0
+        ) as block_score
     from {{ ref('int_bike_latest') }} as latest
     left join {{ ref('int_bike_trip_summary') }} as trips
         on latest.bike_name = trips.bike_name
@@ -26,7 +31,8 @@ weighted as (
         scored.*,
         {{ var('weight_battery') }} * battery_score
         + {{ var('weight_rating') }} * rating_score
-        + {{ var('weight_short_trip') }} * short_trip_score
+        + {{ var('weight_same_station') }} * same_station_score
+        + {{ var('weight_idle') }} * idle_score
         + {{ var('weight_block') }} * block_score as health_score
     from scored
 )
@@ -37,7 +43,8 @@ select
     total_trips,
     battery_score,
     rating_score,
-    short_trip_score,
+    same_station_score,
+    idle_score,
     block_score,
     health_score,
     rank() over (order by health_score desc) as unhealthy_rank

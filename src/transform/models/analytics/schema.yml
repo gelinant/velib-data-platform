@@ -12,40 +12,38 @@ models:
         tests:
           - unique
           - not_null
-      - name: total_trips
-        description: Total trips detected on this day.
+      - name: total_movements
+        description: All detected movements (real trips + dock shuffles).
         tests:
           - not_null
+      - name: real_trips
+        description: Trips between two different stations.
+        tests:
+          - not_null
+      - name: dock_shuffles
+        description: Same-station movements (dock changes or brief gaps).
+        tests:
+          - not_null
+      - name: dock_shuffle_ratio
+        description: Fraction of movements that are dock shuffles.
       - name: active_bikes
-        description: Distinct bikes that completed at least one trip.
+        description: Distinct bikes that had at least one movement.
         tests:
           - not_null
       - name: avg_duration_s
-        description: Mean trip duration in seconds.
+        description: Mean duration of real trips in seconds.
       - name: median_duration_s
-        description: Approximate median trip duration in seconds.
+        description: Approximate median duration of real trips in seconds.
       - name: total_distance_m
-        description: Sum of straight-line distances for all trips.
+        description: Sum of straight-line distances for all movements.
       - name: avg_distance_m
-        description: Mean straight-line distance per trip.
-      - name: short_trip_count
-        description: Trips shorter than var('short_trip_max_minutes').
-        tests:
-          - not_null
-      - name: short_trip_ratio
-        description: Fraction of trips flagged as short.
-      - name: same_station_count
-        description: Trips where departure = arrival station.
-        tests:
-          - not_null
-      - name: same_station_ratio
-        description: Fraction of same-station trips.
+        description: Mean straight-line distance for real trips.
       - name: electric_trip_count
-        description: Trips on electric bikes.
+        description: Real trips on electric bikes.
         tests:
           - not_null
       - name: electric_trip_ratio
-        description: Fraction of trips on electric bikes.
+        description: Fraction of real trips on electric bikes.
       - name: workshop_visits_count
         description: Workshop visits that started on this day.
         tests:
@@ -83,8 +81,10 @@ models:
         description: Sum of trip durations in seconds.
       - name: avg_duration_s
         description: Mean trip duration in seconds.
-      - name: short_trip_count
-        description: Trips shorter than var('short_trip_max_minutes').
+      - name: dock_shuffle_count
+        description: >
+          Trips flagged as dock shuffles (same station, same dock or
+          under 2 ingestion cycles).
       - name: same_station_count
         description: Trips where departure = arrival station.
 

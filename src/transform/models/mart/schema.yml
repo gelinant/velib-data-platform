@@ -105,8 +105,11 @@ models:
           detected via gap or dock change).
         tests:
           - not_null
-      - name: is_short
-        description: True when duration_s < var('short_trip_max_minutes') * 60.
+      - name: is_dock_shuffle
+        description: >
+          True when is_same_station AND (same dock position OR duration
+          under 2 ingestion cycles). Identifies non-genuine movements:
+          bike undocked and re-docked at the same station.
         tests:
           - not_null
 
@@ -182,18 +185,19 @@ models:
         description: Approximate median trip duration in seconds.
       - name: avg_distance_m
         description: Average straight-line trip distance in meters.
-      - name: short_trip_ratio
-        description: Fraction of trips flagged is_short in the bucket.
+      - name: dock_shuffle_ratio
+        description: Fraction of trips flagged is_dock_shuffle in the bucket.
 
   - name: agg_bike_health_ranking
     description: >
-      Per-bike health score and rank. Score is a weighted combination of four
+      Per-bike health score and rank. Score is a weighted combination of five
       penalty components, each in [0, 1] where 1 = worst:
       battery_score (ebike battery low), rating_score (poor user ratings),
-      short_trip_score (high ratio of trips under short_trip_max_minutes),
+      same_station_score (high ratio of same-station returns),
+      idle_score (hours since last trip, 7 days = 1.0),
       block_score (block_cause present). Weights are tunable via dbt vars
-      (weight_battery, weight_rating, weight_short_trip, weight_block).
-      Rank 1 = worst bike.
+      (weight_battery, weight_rating, weight_same_station, weight_idle,
+      weight_block). Rank 1 = worst bike.
     columns:
       - name: bike_name
         description: Bike identifier.
@@ -205,15 +209,19 @@ models:
         tests:
           - not_null
       - name: total_trips
-        description: Total trips used to compute short_trip_score.
+        description: Total trips for this bike.
         tests:
           - not_null
       - name: battery_score
         description: Battery penalty in [0, 1].
       - name: rating_score
         description: Rating penalty in [0, 1].
-      - name: short_trip_score
-        description: Short-trip ratio penalty in [0, 1].
+      - name: same_station_score
+        description: Same-station return ratio penalty in [0, 1].
+      - name: idle_score
+        description: >
+          Idle penalty in [0, 1]. Normalized hours since last trip
+          (168 hours / 7 days = 1.0).
       - name: block_score
         description: Block-cause penalty (0 or 1).
       - name: health_score

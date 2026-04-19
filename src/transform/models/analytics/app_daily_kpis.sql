@@ -12,7 +12,7 @@ with trips as (
         duration_s,
         distance_m,
         is_same_station,
-        is_short,
+
         is_electric,
         timestamp(date(departure_ts)) as metric_date
     from {{ ref('fct_trips') }}

@@ -147,16 +147,18 @@ models:
         description: Total number of completed trips.
         tests:
           - not_null
-      - name: short_trips_count
-        description: Number of trips flagged is_short.
+      - name: same_station_count
+        description: Number of trips where departure = arrival station.
         tests:
           - not_null
-      - name: short_trip_ratio
-        description: Ratio of short trips to total trips.
+      - name: same_station_ratio
+        description: Ratio of same-station trips to total trips.
       - name: avg_trip_duration_s
         description: Average trip duration in seconds.
       - name: last_trip_ts
         description: Timestamp of the last trip's arrival.
+      - name: hours_since_last_trip
+        description: Hours between current_timestamp() and the most recent trip arrival.
 
   - name: int_station_status_unified
     description: >

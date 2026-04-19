@@ -23,9 +23,10 @@ models:
 
 vars:
   workshop_threshold_hours: 36
-  short_trip_max_minutes: 3
+
   ingestion_cadence_minutes: 5
-  weight_battery: 0.30
-  weight_rating: 0.25
-  weight_short_trip: 0.30
-  weight_block: 0.15
+  weight_battery: 0.25
+  weight_rating: 0.20
+  weight_same_station: 0.20
+  weight_idle: 0.15
+  weight_block: 0.20

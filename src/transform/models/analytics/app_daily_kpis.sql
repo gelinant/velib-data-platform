@@ -27,18 +27,27 @@ with trips as (
 trip_agg as (
     select
         metric_date,
-        count(*) as total_trips,
+        count(*) as total_movements,
+        countif(not is_same_station) as real_trips,
+        countif(is_same_station) as dock_shuffles,
         count(distinct bike_name) as active_bikes,
-        avg(duration_s) as avg_duration_s,
-        approx_quantiles(duration_s, 100)[offset(50)] as median_duration_s,
+        avg(if(not is_same_station, duration_s, null))
+            as avg_duration_s,
+        approx_quantiles(
+            if(not is_same_station, duration_s, null), 100 ignore nulls
+        )[offset(50)] as median_duration_s,
         sum(distance_m) as total_distance_m,
-        avg(distance_m) as avg_distance_m,
-        countif(is_short) as short_trip_count,
-        safe_divide(countif(is_short), count(*)) as short_trip_ratio,
-        countif(is_same_station) as same_station_count,
-        safe_divide(countif(is_same_station), count(*)) as same_station_ratio,
-        countif(is_electric) as electric_trip_count,
-        safe_divide(countif(is_electric), count(*)) as electric_trip_ratio
+        avg(if(not is_same_station, distance_m, null))
+            as avg_distance_m,
+        safe_divide(
+            countif(is_same_station), count(*)
+        ) as dock_shuffle_ratio,
+        countif(is_electric and not is_same_station)
+            as electric_trip_count,
+        safe_divide(
+            countif(is_electric and not is_same_station),
+            countif(not is_same_station)
+        ) as electric_trip_ratio
     from trips
     group by metric_date
 ),
@@ -63,16 +72,15 @@ workshops as (
 
 select
     t.metric_date,
-    t.total_trips,
+    t.total_movements,
+    t.real_trips,
+    t.dock_shuffles,
+    t.dock_shuffle_ratio,
     t.active_bikes,
     t.avg_duration_s,
     t.median_duration_s,
     t.total_distance_m,
     t.avg_distance_m,
-    t.short_trip_count,
-    t.short_trip_ratio,
-    t.same_station_count,
-    t.same_station_ratio,
     t.electric_trip_count,
     t.electric_trip_ratio,
     w.avg_workshop_gap_hours,

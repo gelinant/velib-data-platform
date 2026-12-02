@@ -36,7 +36,7 @@ violations as (
         duration_s,
         distance_m,
         'duration_s >= workshop_threshold ('
-        || cast({{ var('workshop_threshold_hours') }} * 3600 as string)
+        || toString({{ var('workshop_threshold_hours') }} * 3600)
         || 's)' as violation_reason
     from trips
     where duration_s >= {{ var('workshop_threshold_hours') }} * 3600
@@ -76,7 +76,7 @@ violations as (
 
     union all
 
-    -- 5. ST_DISTANCE must never be negative.
+    -- 5. Distance must never be negative.
     select
         trip_id,
         departure_ts,

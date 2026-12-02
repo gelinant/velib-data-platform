@@ -1,20 +1,25 @@
 import os
 
+import clickhouse_connect
 import streamlit as st
-from google.cloud import bigquery
-
-PROJECT = os.environ.get("GCP_PROJECT", "")
 
 
 @st.cache_resource
-def get_client() -> bigquery.Client:
-    return bigquery.Client(project=PROJECT)
+def get_client():
+    return clickhouse_connect.get_client(
+        host=os.environ.get("VELIB_CH_HOST", "clickhouse"),
+        port=int(os.environ.get("VELIB_CH_PORT", "8123")),
+        username=os.environ.get("VELIB_CH_USER", "default"),
+        password=os.environ.get("VELIB_CH_PASSWORD", ""),
+        database=os.environ.get("VELIB_CH_DB", "velib"),
+        secure=False,
+    )
 
 
-def _run(sql: str, params: list | None = None) -> list[dict]:
-    job_config = bigquery.QueryJobConfig(query_parameters=params or [])
-    rows = get_client().query(sql, job_config=job_config).result()
-    return [dict(row) for row in rows]
+def _run(sql: str, params: dict | None = None) -> list[dict]:
+    result = get_client().query(sql, parameters=params or {})
+    columns = result.column_names
+    return [dict(zip(columns, row)) for row in result.result_rows]
 
 
 @st.cache_data(ttl=300)
@@ -22,13 +27,11 @@ def daily_kpis(days: int = 30) -> list[dict]:
     return _run(
         """
         SELECT *
-        FROM `analytics_velib.app_daily_kpis`
-        WHERE metric_date >= TIMESTAMP_SUB(
-            CURRENT_TIMESTAMP(), INTERVAL @days DAY
-        )
+        FROM analytics_velib.app_daily_kpis
+        WHERE metric_date >= now() - toIntervalDay({days:Int32})
         ORDER BY metric_date DESC
         """,
-        [bigquery.ScalarQueryParameter("days", "INT64", days)],
+        {"days": days},
     )
 
 
@@ -36,7 +39,7 @@ def daily_kpis(days: int = 30) -> list[dict]:
 def latest_kpi() -> dict | None:
     rows = _run("""
         SELECT *
-        FROM `analytics_velib.app_daily_kpis`
+        FROM analytics_velib.app_daily_kpis
         ORDER BY metric_date DESC
         LIMIT 1
     """)
@@ -62,13 +65,13 @@ def worst_bikes(limit: int = 20) -> list[dict]:
             cs.bike_block_cause,
             cs.latitude,
             cs.longitude
-        FROM `mart_velib.agg_bike_health_ranking` AS h
-        LEFT JOIN `analytics_velib.app_bike_current_state` AS cs
+        FROM mart_velib.agg_bike_health_ranking AS h
+        LEFT JOIN analytics_velib.app_bike_current_state AS cs
             USING (bike_name)
         ORDER BY h.unhealthy_rank ASC
-        LIMIT @limit
+        LIMIT {limit:Int32}
         """,
-        [bigquery.ScalarQueryParameter("limit", "INT64", limit)],
+        {"limit": limit},
     )
 
 
@@ -77,17 +80,17 @@ def fleet_health() -> dict | None:
     rows = _run("""
         SELECT
             COUNT(*) AS total_fleet,
-            COUNTIF(bike_block_cause IS NOT NULL) AS blocked,
-            COUNTIF(bike_block_cause IS NULL) AS available,
-            ROUND(
-                COUNTIF(bike_block_cause IS NOT NULL)
+            countIf(bike_block_cause IS NOT NULL) AS blocked,
+            countIf(bike_block_cause IS NULL) AS available,
+            round(
+                countIf(bike_block_cause IS NOT NULL)
                 / COUNT(*) * 100, 1
             ) AS pct_blocked,
-            COUNTIF(bike_electric) AS electric_total,
-            COUNTIF(
+            countIf(bike_electric) AS electric_total,
+            countIf(
                 bike_electric AND bike_block_cause IS NOT NULL
             ) AS electric_blocked
-        FROM `analytics_velib.app_bike_current_state`
+        FROM analytics_velib.app_bike_current_state
     """)
     return rows[0] if rows else None
 
@@ -98,8 +101,8 @@ def block_causes() -> list[dict]:
         SELECT
             bike_block_cause,
             COUNT(*) AS bikes,
-            ROUND(COUNT(*) / SUM(COUNT(*)) OVER() * 100, 1) AS pct
-        FROM `analytics_velib.app_bike_current_state`
+            round(COUNT(*) / SUM(COUNT(*)) OVER() * 100, 1) AS pct
+        FROM analytics_velib.app_bike_current_state
         WHERE bike_block_cause IS NOT NULL
         GROUP BY bike_block_cause
         ORDER BY bikes DESC
@@ -110,22 +113,20 @@ def block_causes() -> list[dict]:
 def hourly_pattern() -> list[dict]:
     return _run("""
         SELECT
-            EXTRACT(HOUR FROM departure_ts) AS hour,
+            toHour(departure_ts) AS hour,
             COUNT(*) AS movements,
-            COUNTIF(NOT is_same_station) AS real_trips,
-            ROUND(
-                COUNTIF(is_dock_shuffle) / COUNT(*) * 100, 1
+            countIf(NOT is_same_station) AS real_trips,
+            round(
+                countIf(is_dock_shuffle) / COUNT(*) * 100, 1
             ) AS pct_dock_shuffle,
-            ROUND(AVG(
-                IF(NOT is_same_station, duration_s / 60.0, NULL)
+            round(avg(
+                if(NOT is_same_station, duration_s / 60.0, NULL)
             ), 1) AS avg_trip_min,
-            ROUND(AVG(
-                IF(NOT is_same_station, distance_m, NULL)
+            round(avg(
+                if(NOT is_same_station, distance_m, NULL)
             ), 0) AS avg_distance_m
-        FROM `mart_velib.fct_trips`
-        WHERE departure_ts >= TIMESTAMP_SUB(
-            CURRENT_TIMESTAMP(), INTERVAL 7 DAY
-        )
+        FROM mart_velib.fct_trips
+        WHERE departure_ts >= now() - toIntervalDay(7)
         GROUP BY hour
         ORDER BY hour
     """)
@@ -138,18 +139,18 @@ def top_stations_volatile(limit: int = 10) -> list[dict]:
         SELECT
             v.station_id,
             s.station_name,
-            ROUND(v.avg_fill_ratio, 3) AS avg_fill,
-            ROUND(v.stddev_fill_ratio, 3) AS stddev,
-            ROUND(v.pct_empty * 100, 1) AS pct_empty,
-            ROUND(v.pct_full * 100, 1) AS pct_full,
+            round(v.avg_fill_ratio, 3) AS avg_fill,
+            round(v.stddev_fill_ratio, 3) AS stddev,
+            round(v.pct_empty * 100, 1) AS pct_empty,
+            round(v.pct_full * 100, 1) AS pct_full,
             s.latitude,
             s.longitude
-        FROM `analytics_velib.app_station_volatility` AS v
-        JOIN `staging_velib.stg_stations` AS s USING (station_id)
+        FROM analytics_velib.app_station_volatility AS v
+        JOIN staging_velib.stg_stations AS s USING (station_id)
         ORDER BY v.volatility_rank ASC
-        LIMIT @limit
+        LIMIT {limit:Int32}
         """,
-        [bigquery.ScalarQueryParameter("limit", "INT64", limit)],
+        {"limit": limit},
     )
 
 
@@ -160,18 +161,18 @@ def top_stations_stable(limit: int = 10) -> list[dict]:
         SELECT
             v.station_id,
             s.station_name,
-            ROUND(v.avg_fill_ratio, 3) AS avg_fill,
-            ROUND(v.stddev_fill_ratio, 3) AS stddev,
-            ROUND(v.pct_empty * 100, 1) AS pct_empty,
-            ROUND(v.pct_full * 100, 1) AS pct_full,
+            round(v.avg_fill_ratio, 3) AS avg_fill,
+            round(v.stddev_fill_ratio, 3) AS stddev,
+            round(v.pct_empty * 100, 1) AS pct_empty,
+            round(v.pct_full * 100, 1) AS pct_full,
             s.latitude,
             s.longitude
-        FROM `analytics_velib.app_station_volatility` AS v
-        JOIN `staging_velib.stg_stations` AS s USING (station_id)
+        FROM analytics_velib.app_station_volatility AS v
+        JOIN staging_velib.stg_stations AS s USING (station_id)
         ORDER BY v.stability_rank ASC
-        LIMIT @limit
+        LIMIT {limit:Int32}
         """,
-        [bigquery.ScalarQueryParameter("limit", "INT64", limit)],
+        {"limit": limit},
     )
 
 
@@ -181,16 +182,16 @@ def bike_of_the_day() -> dict | None:
         SELECT
             b.bike_name,
             b.trip_count,
-            ROUND(b.total_distance_m) AS total_distance_m,
-            ROUND(b.total_duration_s / 3600, 1) AS total_hours,
+            round(b.total_distance_m) AS total_distance_m,
+            round(b.total_duration_s / 3600, 1) AS total_hours,
             b.is_electric,
             cs.station_name,
             cs.latitude,
             cs.longitude
-        FROM `analytics_velib.app_bike_daily_summary` AS b
-        LEFT JOIN `analytics_velib.app_bike_current_state` AS cs
+        FROM analytics_velib.app_bike_daily_summary AS b
+        LEFT JOIN analytics_velib.app_bike_current_state AS cs
             USING (bike_name)
-        WHERE b.trip_date = TIMESTAMP(CURRENT_DATE() - 1)
+        WHERE b.trip_date = toDate(now()) - 1
             AND NOT b.is_electric
         ORDER BY b.total_distance_m DESC
         LIMIT 1
@@ -207,13 +208,11 @@ def voyageur_sedentaire(
         """
         WITH active_bikes AS (
             SELECT bike_name
-            FROM `staging_velib.stg_bikes`
+            FROM staging_velib.stg_bikes
             GROUP BY bike_name
             HAVING
                 COUNT(*) > 100
-                AND MAX(ingested_at) >= TIMESTAMP_SUB(
-                    CURRENT_TIMESTAMP(), INTERVAL 24 HOUR
-                )
+                AND max(ingested_at) >= now() - toIntervalHour(24)
         ),
 
         bike_stats AS (
@@ -225,8 +224,8 @@ def voyageur_sedentaire(
                 cs.bike_electric,
                 h.total_trips,
                 h.health_score
-            FROM `analytics_velib.app_bike_current_state` AS cs
-            INNER JOIN `mart_velib.agg_bike_health_ranking` AS h
+            FROM analytics_velib.app_bike_current_state AS cs
+            INNER JOIN mart_velib.agg_bike_health_ranking AS h
                 USING (bike_name)
             INNER JOIN active_bikes
                 USING (bike_name)
@@ -236,13 +235,13 @@ def voyageur_sedentaire(
         voyageurs AS (
             SELECT * FROM bike_stats
             ORDER BY total_trips DESC
-            LIMIT @top_voyageurs
+            LIMIT {top_voyageurs:Int32}
         ),
 
         sedentaires AS (
             SELECT * FROM bike_stats
             ORDER BY total_trips ASC
-            LIMIT @top_sedentaires
+            LIMIT {top_sedentaires:Int32}
         ),
 
         paired AS (
@@ -259,16 +258,20 @@ def voyageur_sedentaire(
                 v.station_name AS voyageur_station,
                 v.latitude AS voyageur_lat,
                 v.longitude AS voyageur_lon,
-                ST_DISTANCE(
-                    ST_GEOGPOINT(v.longitude, v.latitude),
-                    ST_GEOGPOINT(s.longitude, s.latitude)
+                geoDistance(
+                    toFloat64(v.longitude),
+                    toFloat64(v.latitude),
+                    toFloat64(s.longitude),
+                    toFloat64(s.latitude)
                 ) AS distance_m,
                 ROW_NUMBER() OVER (
                     PARTITION BY s.bike_name
                     ORDER BY
-                        ST_DISTANCE(
-                            ST_GEOGPOINT(v.longitude, v.latitude),
-                            ST_GEOGPOINT(s.longitude, s.latitude)
+                        geoDistance(
+                            toFloat64(v.longitude),
+                            toFloat64(v.latitude),
+                            toFloat64(s.longitude),
+                            toFloat64(s.latitude)
                         ) ASC,
                         v.total_trips DESC
                 ) AS rn
@@ -276,13 +279,26 @@ def voyageur_sedentaire(
             CROSS JOIN voyageurs AS v
         )
 
-        SELECT * EXCEPT (rn)
+        SELECT
+            sedentaire,
+            sedentaire_trips,
+            sedentaire_health,
+            sedentaire_station,
+            sedentaire_lat,
+            sedentaire_lon,
+            voyageur,
+            voyageur_trips,
+            voyageur_health,
+            voyageur_station,
+            voyageur_lat,
+            voyageur_lon,
+            distance_m
         FROM paired
         WHERE rn = 1
         ORDER BY sedentaire_trips ASC
         """,
-        [
-            bigquery.ScalarQueryParameter("top_voyageurs", "INT64", top_voyageurs),
-            bigquery.ScalarQueryParameter("top_sedentaires", "INT64", top_sedentaires),
-        ],
+        {
+            "top_voyageurs": top_voyageurs,
+            "top_sedentaires": top_sedentaires,
+        },
     )

@@ -2,18 +2,11 @@ version: 2
 
 sources:
   - name: raw_velib
-    database: "{{ env_var('GCP_PROJECT', '') }}"
     schema: raw_velib
     description: >
       Raw Velib data ingested from two public GBFS endpoints and one
       authenticated mobile API. Every table shares the same schema:
-      table_name STRING, ingested_at TIMESTAMP (partition key, DAY granularity),
-      record_count INT64, size_bytes INT64, payload JSON.
-    config:
-      loaded_at_field: ingested_at
-      freshness:
-        warn_after: {count: 30, period: minute}
-        error_after: {count: 2, period: hour}
+      ingested_at TIMESTAMP (DAY granularity), payload String (raw JSON).
 
     tables:
       - name: station_details
@@ -30,6 +23,6 @@ sources:
             tests:
               - not_null
           - name: payload
-            description: Raw JSON array payload from the Velib mobile API.
+            description: Raw JSON array payload from the Velib mobile API, stored as a String.
             tests:
               - not_null

@@ -1,11 +1,3 @@
-{{ config(
-    materialized='incremental',
-    incremental_strategy='insert_overwrite',
-    on_schema_change='fail',
-    partition_by={'field': 'metric_date', 'data_type': 'timestamp', 'granularity': 'day'},
-    partitions=days_back_partitions(7)
-) }}
-
 with trips as (
     select
         bike_name,
@@ -14,39 +6,35 @@ with trips as (
         is_same_station,
         is_dock_shuffle,
         is_electric,
-        timestamp(date(departure_ts)) as metric_date
+        toDateTime(toDate(departure_ts)) as metric_date
     from {{ ref('fct_trips') }}
-
-    {% if is_incremental() %}
-        where departure_ts >= timestamp_sub(
-            timestamp_trunc(current_timestamp, day), interval 7 day
-        )
-    {% endif %}
 ),
 
 trip_agg as (
     select
         metric_date,
         count(*) as total_movements,
-        countif(not is_same_station) as real_trips,
-        countif(is_dock_shuffle) as dock_shuffles,
+        countIf(NOT is_same_station) as real_trips,
+        countIf(is_dock_shuffle) as dock_shuffles,
         count(distinct bike_name) as active_bikes,
-        avg(if(not is_same_station, duration_s, null))
+        avg(if(NOT is_same_station, duration_s, null))
             as avg_duration_s,
-        approx_quantiles(
-            if(not is_same_station, duration_s, null), 100 ignore nulls
-        )[offset(50)] as median_duration_s,
+        quantile(0.5)(
+            if(NOT is_same_station, duration_s, null)
+        ) as median_duration_s,
         sum(distance_m) as total_distance_m,
-        avg(if(not is_same_station, distance_m, null))
+        avg(if(NOT is_same_station, distance_m, null))
             as avg_distance_m,
-        safe_divide(
-            countif(is_dock_shuffle), count(*)
+        if(
+            count(*) = 0, 0.0, countIf(is_dock_shuffle) / count(*)
         ) as dock_shuffle_ratio,
-        countif(is_electric and not is_same_station)
+        countIf(is_electric AND NOT is_same_station)
             as electric_trip_count,
-        safe_divide(
-            countif(is_electric and not is_same_station),
-            countif(not is_same_station)
+        if(
+            countIf(NOT is_same_station) = 0,
+            0.0,
+            countIf(is_electric AND NOT is_same_station)
+                / countIf(NOT is_same_station)
         ) as electric_trip_ratio
     from trips
     group by metric_date
@@ -54,18 +42,12 @@ trip_agg as (
 
 workshops as (
     select
-        timestamp(date(disappeared_at)) as metric_date,
+        toDateTime(toDate(disappeared_at)) as metric_date,
         count(*) as workshop_visits_count,
         avg(gap_hours) as avg_workshop_gap_hours,
-        approx_quantiles(gap_hours, 100)[offset(50)]
+        quantile(0.5)(gap_hours)
             as median_workshop_gap_hours
     from {{ ref('fct_workshop_visits') }}
-
-    {% if is_incremental() %}
-        where disappeared_at >= timestamp_sub(
-            timestamp_trunc(current_timestamp, day), interval 7 day
-        )
-    {% endif %}
 
     group by metric_date
 )

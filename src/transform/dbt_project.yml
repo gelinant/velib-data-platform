@@ -12,7 +12,7 @@ models:
       +materialized: view
       +schema: staging_velib
     intermediate:
-      +materialized: view
+      +materialized: table
       +schema: intermediate_velib
     mart:
       +materialized: table

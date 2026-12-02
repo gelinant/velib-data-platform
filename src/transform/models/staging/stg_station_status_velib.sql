@@ -1,3 +1,11 @@
+{{ config(
+    materialized='incremental',
+    incremental_strategy='delete+insert',
+    on_schema_change='fail',
+    unique_key=['station_code', 'ingested_at'],
+    order_by='(station_code, ingested_at)'
+) }}
+
 with source as (
     select
         ingested_at,
@@ -8,7 +16,7 @@ with source as (
         where ingested_at > (
             select
                 coalesce(
-                    max(this_table.ingested_at), timestamp('1970-01-01')
+                    max(this_table.ingested_at), toDateTime('1970-01-01')
                 )
             from {{ this }} as this_table
         )
@@ -20,71 +28,77 @@ unnested as (
     select
         source.ingested_at,
         station_json
-    from source
-    cross join unnest(
-        json_query_array(source.payload)
-    ) as station_json
+    from (
+        select
+            ingested_at,
+            arrayJoin(JSONExtractArrayRaw(payload)) as station_json
+        from source
+    ) as source
 ),
 
 parsed as (
     select
         source_unnested.ingested_at,
-        json_value(station_json, '$.station.code') as station_code,
-        json_value(station_json, '$.station.name') as station_name,
-        json_value(station_json, '$.station.state') as station_state,
-        json_value(station_json, '$.station.stationType') as station_type,
-        safe_cast(
-            json_value(station_json, '$.station.gps.latitude') as float64
+        JSONExtractString(station_json, 'station', 'code') as station_code,
+        JSONExtractString(station_json, 'station', 'name') as station_name,
+        JSONExtractString(station_json, 'station', 'state') as station_state,
+        JSONExtractString(station_json, 'station', 'stationType') as station_type,
+        accurateCastOrNull(
+            JSONExtractString(station_json, 'station', 'gps', 'latitude'), 'Float64'
         ) as latitude,
-        safe_cast(
-            json_value(station_json, '$.station.gps.longitude') as float64
+        accurateCastOrNull(
+            JSONExtractString(station_json, 'station', 'gps', 'longitude'), 'Float64'
         ) as longitude,
-        safe_cast(json_value(station_json, '$.nbBike') as int64) as nb_bike,
-        safe_cast(json_value(station_json, '$.nbEbike') as int64) as nb_ebike,
-        safe_cast(json_value(station_json, '$.nbFreeDock') as int64)
+        accurateCastOrNull(JSONExtractString(station_json, 'nbBike'), 'Int64')
+            as nb_bike,
+        accurateCastOrNull(JSONExtractString(station_json, 'nbEbike'), 'Int64')
+            as nb_ebike,
+        accurateCastOrNull(JSONExtractString(station_json, 'nbFreeDock'), 'Int64')
             as nb_free_dock,
-        safe_cast(json_value(station_json, '$.nbFreeEDock') as int64)
+        accurateCastOrNull(JSONExtractString(station_json, 'nbFreeEDock'), 'Int64')
             as nb_free_edock,
-        safe_cast(json_value(station_json, '$.nbDock') as int64) as nb_dock,
-        safe_cast(json_value(station_json, '$.nbEDock') as int64) as nb_edock,
+        accurateCastOrNull(JSONExtractString(station_json, 'nbDock'), 'Int64')
+            as nb_dock,
+        accurateCastOrNull(JSONExtractString(station_json, 'nbEDock'), 'Int64')
+            as nb_edock,
         -- total_capacity derived: all docks + all bikes currently docked
         (
             coalesce(
-                safe_cast(json_value(station_json, '$.nbDock') as int64), 0
+                accurateCastOrNull(JSONExtractString(station_json, 'nbDock'), 'Int64'), 0
             )
             + coalesce(
-                safe_cast(json_value(station_json, '$.nbEDock') as int64), 0
+                accurateCastOrNull(JSONExtractString(station_json, 'nbEDock'), 'Int64'), 0
             )
             + coalesce(
-                safe_cast(json_value(station_json, '$.nbBike') as int64), 0
+                accurateCastOrNull(JSONExtractString(station_json, 'nbBike'), 'Int64'), 0
             )
             + coalesce(
-                safe_cast(json_value(station_json, '$.nbEbike') as int64), 0
+                accurateCastOrNull(JSONExtractString(station_json, 'nbEbike'), 'Int64'), 0
             )
         ) as total_capacity,
-        safe_cast(json_value(station_json, '$.densityLevel') as int64)
+        accurateCastOrNull(JSONExtractString(station_json, 'densityLevel'), 'Int64')
             as density_level,
-        json_value(station_json, '$.kioskState') = 'yes' as kiosk_state,
-        json_value(station_json, '$.creditCard') = 'yes' as credit_card,
-        json_value(station_json, '$.overflow') = 'yes' as overflow,
-        json_value(station_json, '$.overflowActivation')
+        JSONExtractString(station_json, 'kioskState') = 'yes' as kiosk_state,
+        JSONExtractString(station_json, 'creditCard') = 'yes' as credit_card,
+        JSONExtractString(station_json, 'overflow') = 'yes' as overflow,
+        JSONExtractString(station_json, 'overflowActivation')
         = 'yes' as overflow_activation,
-        safe_cast(json_value(station_json, '$.maxBikeOverflow') as int64)
+        accurateCastOrNull(JSONExtractString(station_json, 'maxBikeOverflow'), 'Int64')
             as max_bike_overflow,
-        safe_cast(json_value(station_json, '$.nbBikeOverflow') as int64)
+        accurateCastOrNull(JSONExtractString(station_json, 'nbBikeOverflow'), 'Int64')
             as nb_bike_overflow,
-        safe_cast(json_value(station_json, '$.nbEBikeOverflow') as int64)
+        accurateCastOrNull(JSONExtractString(station_json, 'nbEBikeOverflow'), 'Int64')
             as nb_ebike_overflow,
-        safe_cast(
-            json_value(station_json, '$.nbBikeBlockedToCollect') as int64
+        accurateCastOrNull(
+            JSONExtractString(station_json, 'nbBikeBlockedToCollect'), 'Int64'
         ) as nb_bike_blocked_to_collect,
-        safe_cast(
-            json_value(station_json, '$.nbBikeBlockedToFixInStation') as int64
+        accurateCastOrNull(
+            JSONExtractString(station_json, 'nbBikeBlockedToFixInStation'), 'Int64'
         ) as nb_bike_blocked_to_fix,
-        safe_cast(json_value(station_json, '$.isAltitude') as int64)
+        accurateCastOrNull(JSONExtractString(station_json, 'isAltitude'), 'Int64')
         = 1 as is_altitude
     from unnested as source_unnested
-    where json_value(station_json, '$.station.code') is not null
+    where JSONExtractString(station_json, 'station', 'code') is not null
 ),
 
 -- dedup within the same incremental batch to handle pipeline retries
@@ -115,11 +129,40 @@ deduped as (
         nb_bike_blocked_to_collect,
         nb_bike_blocked_to_fix,
         is_altitude
-    from parsed
-    qualify row_number() over (
-        partition by station_code, ingested_at
-        order by ingested_at desc
-    ) = 1
+    from (
+        select
+            station_code,
+            ingested_at,
+            station_name,
+            station_state,
+            station_type,
+            latitude,
+            longitude,
+            nb_bike,
+            nb_ebike,
+            nb_free_dock,
+            nb_free_edock,
+            nb_dock,
+            nb_edock,
+            total_capacity,
+            density_level,
+            kiosk_state,
+            credit_card,
+            overflow,
+            overflow_activation,
+            max_bike_overflow,
+            nb_bike_overflow,
+            nb_ebike_overflow,
+            nb_bike_blocked_to_collect,
+            nb_bike_blocked_to_fix,
+            is_altitude,
+            row_number() over (
+                partition by station_code, ingested_at
+                order by ingested_at desc
+            ) as _rn
+        from parsed
+    )
+    where _rn = 1
 )
 
 select

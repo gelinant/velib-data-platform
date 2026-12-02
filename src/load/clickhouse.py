@@ -1,77 +1,84 @@
-"""ClickHouse loader for the self-hosted data platform.
+"""ClickHouse raw loader for the self-hosted data platform.
 
-Writes raw payload envelopes into append-only `raw_velib.*` tables —
-one table per source, mirroring the BigQuery/GCS design so the dbt layer
-above sees the same shape:
+Reads the raw JSONL envelope produced by ``src.load.s3`` and inserts one row
+per envelope into the append-only
+ClickHouse raw landing table for that source.
 
-    table_name String, ingested_at DateTime64(6,'UTC'),
-    record_count UInt64, size_bytes UInt64, payload String
+Raw table naming: the dbt sources are ``raw_velib.<station_information |
+station_status | station_details>``, so the raw tables live in the
+``raw_velib`` database (env ``VELIB_CH_DB``) and keep exactly the source
+table names. Each row carries the envelope columns:
 
-Uses the ClickHouse HTTP interface (port 8123) via `requests`, so no extra
-client library is needed. Rows are inlined as JSON objects, one per line
-(JSONEachRow). `payload` is stored as a JSON string; the dbt staging layer
-parses it with ClickHouse `JSONExtract*` functions.
+    table_name String, ingested_at DateTime64(3, 'UTC'),
+    record_count UInt32, size_bytes UInt32, payload String
+
+DDL for these tables is mounted into the ClickHouse container at
+``/docker-entrypoint-initdb.d`` (see ``deploy/clickhouse/init/01_raw.sql``).
+The ``payload`` column stores the serialized JSON; the dbt staging layer
+parses it with ClickHouse ``JSONExtract*`` functions.
 """
 
 import json
+import os
 from datetime import datetime
 
-import requests
+import clickhouse_connect
 
-CH_BASE = "http://localhost:8123/"
-RAW_DB = "raw_velib"
-
-_RAW_TABLE_DDL = f"""
-CREATE TABLE IF NOT EXISTS {RAW_DB}.{{table}} (
-    table_name String,
-    ingested_at DateTime64(6, 'UTC'),
-    record_count UInt64,
-    size_bytes UInt64,
-    payload String
-)
-ENGINE = MergeTree
-PARTITION BY toDate(ingested_at)
-ORDER BY (table_name, ingested_at)
-"""
+RAW_COLUMNS = [
+    "table_name",
+    "ingested_at",
+    "record_count",
+    "size_bytes",
+    "payload",
+]
 
 
-def _post(query: str, data: str = "") -> None:
-    resp = requests.post(
-        CH_BASE,
-        data=data.encode(),
-        params={"query": query},
+def default_db() -> str:
+    """Database holding the raw landing tables (matches the dbt sources)."""
+    return os.environ.get("VELIB_CH_DB", "raw_velib")
+
+
+def connect():
+    """Build a clickhouse-connect client from VELIB_CH_* env vars."""
+    return clickhouse_connect.get_client(
+        host=os.environ.get("VELIB_CH_HOST", "localhost"),
+        port=int(os.environ.get("VELIB_CH_PORT", "8123")),
+        username=os.environ.get("VELIB_CH_USER", "default"),
+        password=os.environ.get("VELIB_CH_PASSWORD", ""),
     )
-    if resp.status_code != 200:
-        raise RuntimeError(f"ClickHouse {resp.status_code}: {resp.text}")
-
-
-def ensure_database() -> None:
-    _post(f"CREATE DATABASE IF NOT EXISTS {RAW_DB}")
-
-
-def ensure_raw_table(table_name: str) -> None:
-    ensure_database()
-    _post(_RAW_TABLE_DDL.format(table=table_name))
 
 
 def load(
+    client,
+    payload_json_str: str,
     table_name: str,
-    data: dict | list,
     ingested_at: datetime,
+    db: str | None = None,
 ) -> str:
-    """Ingest one raw payload envelope into ClickHouse. Returns the table path."""
-    payload_json = json.dumps(data, separators=(",", ":"))
-    record = {
-        "table_name": table_name,
-        "ingested_at": ingested_at.strftime("%Y-%m-%d %H:%M:%S.%f"),
-        "record_count": len(data) if isinstance(data, list) else 1,
-        "size_bytes": len(payload_json.encode()),
-        "payload": payload_json,
-    }
-    ensure_raw_table(table_name)
-    line = json.dumps(record, separators=(",", ":"))
-    _post(
-        f"INSERT INTO {RAW_DB}.{table_name} FORMAT JSONEachRow",
-        line + "\n",
-    )
-    return f"clickhouse://{RAW_DB}.{table_name}"
+    """Insert one raw envelope row into ``<db>.<table_name>``.
+
+    ``payload_json_str`` is the serialized JSONL envelope read from the raw S3
+    object. The envelope already carries ``record_count`` / ``size_bytes``
+    computed at upload time and holds the real source JSON under its
+    ``payload`` key; only that inner ``payload`` is stored so the dbt staging
+    layer can parse it. Returns the ``clickhouse://`` table path written to.
+    """
+    database = db or default_db()
+
+    envelope = json.loads(payload_json_str)
+    payload = envelope["payload"]
+    payload_json = json.dumps(payload, separators=(",", ":"))
+
+    row = [
+        envelope.get("table_name", table_name),
+        ingested_at,
+        envelope.get(
+            "record_count", len(payload) if isinstance(payload, list) else 1
+        ),
+        envelope.get("size_bytes", len(payload_json.encode("utf-8"))),
+        payload_json,
+    ]
+
+    table = f"{database}.{table_name}"
+    client.insert(table, [row], column_names=RAW_COLUMNS)
+    return f"clickhouse://{table}"

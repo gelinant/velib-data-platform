@@ -24,7 +24,7 @@ models:
         tests:
           - not_null
       - name: day_of_week
-        description: Day-of-week integer (1=Sunday, 7=Saturday).
+        description: Day-of-week integer (1=Monday, 7=Sunday).
         tests:
           - not_null
       - name: day_name
@@ -43,10 +43,10 @@ models:
       (bike disappeared and returned to the same station),
       (c) same station with a different dock_position between consecutive
       ingestions (bike taken out and re-docked within a cycle).
-      Straight-line distance computed via ST_DISTANCE on ST_GEOGPOINT from
-      stg_stations coordinates (= 0 for same-station trips). Trips in
-      progress at run time are NOT included: they appear once the bike is
-      observed at the arrival station.
+      Straight-line distance computed via geoDistance on station
+      coordinates (= 0 for same-station trips). Trips in progress at run time
+      are NOT included: they appear once the bike is observed at the arrival
+      station.
     columns:
       - name: trip_id
         description: Surrogate key on (bike_name, departure_ts).
@@ -161,14 +161,14 @@ models:
     description: >
       Trip statistics rolled up by hour-of-day, day-of-week and bike type.
       Outliers (duration <= 0 or >= workshop threshold) are excluded.
-      Median computed via APPROX_QUANTILES (100-bucket approximation).
+      Median computed via quantile(0.5).
     columns:
       - name: hour_of_day
         description: Hour (0-23) extracted from departure_ts.
         tests:
           - not_null
       - name: day_of_week
-        description: Day-of-week integer (1=Sunday, 7=Saturday).
+        description: Day-of-week integer (1=Monday, 7=Sunday).
         tests:
           - not_null
       - name: is_electric
@@ -248,7 +248,7 @@ models:
         tests:
           - not_null
       - name: day_of_week
-        description: Day-of-week integer (1=Sunday, 7=Saturday).
+        description: Day-of-week integer (1=Monday, 7=Sunday).
         tests:
           - not_null
       - name: sample_count

@@ -1,12 +1,3 @@
-{{ config(
-    materialized='incremental',
-    incremental_strategy='insert_overwrite',
-    on_schema_change='fail',
-    partition_by={'field': 'ingested_at', 'data_type': 'timestamp', 'granularity': 'day'},
-    partitions=days_back_partitions(1),
-    cluster_by=['station_id']
-) }}
-
 with gbfs as (
     select
         station_id,
@@ -19,12 +10,6 @@ with gbfs as (
         is_renting,
         is_returning
     from {{ ref('stg_station_status_gbfs') }}
-
-    {% if is_incremental() %}
-        where ingested_at >= timestamp_sub(
-            timestamp_trunc(current_timestamp, day), interval 1 day
-        )
-    {% endif %}
 ),
 
 stations as (
@@ -44,12 +29,6 @@ velib as (
         kiosk_state,
         overflow
     from {{ ref('stg_station_status_velib') }}
-
-    {% if is_incremental() %}
-        where ingested_at >= timestamp_sub(
-            timestamp_trunc(current_timestamp, day), interval 1 day
-        )
-    {% endif %}
 )
 
 select
@@ -67,7 +46,7 @@ select
     velib.density_level,
     velib.kiosk_state,
     velib.overflow,
-    safe_divide(gbfs.num_bikes_available, stations.station_capacity)
+    if(stations.station_capacity = 0, 0.0, gbfs.num_bikes_available / stations.station_capacity)
         as fill_ratio,
     gbfs.num_bikes_available = 0 as is_empty,
     gbfs.num_docks_available = 0 as is_full

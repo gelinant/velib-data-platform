@@ -1,6 +1,6 @@
 # src/transform/
 
-Projet dbt responsable de la transformation analytique : structure les données brutes BigQuery en couches staging, intermediate et mart, avec tests et documentation inline.
+Projet dbt responsable de la transformation analytique dans ClickHouse : structure les données brutes (`raw_velib`, chargées via le pipeline depuis S3/R2) en couches staging, intermediate, mart et analytics, avec tests et documentation inline.
 
 ## Sommaire
 
@@ -17,7 +17,7 @@ Projet dbt responsable de la transformation analytique : structure les données 
 
 ## Architecture des couches
 
-Isolation physique par dataset BigQuery — chaque couche expose ses objets dans un dataset dédié, séparant les responsabilités et simplifiant la gestion des permissions.
+Isolation physique par database ClickHouse — chaque couche expose ses objets dans une database dédiée, séparant les responsabilités et simplifiant la gestion des permissions.
 
 ```mermaid
 flowchart TD
@@ -238,7 +238,7 @@ Tests génériques (`unique`, `not_null`, `accepted_values`, `relationships`) d�
 
 ```ini
 [sqlfluff]
-dialect = bigquery
+dialect = clickhouse
 templater = jinja
 
 [sqlfluff:templater:jinja]

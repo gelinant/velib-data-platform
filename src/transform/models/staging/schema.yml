@@ -48,18 +48,14 @@ models:
   - name: stg_station_status_gbfs
     description: >
       GBFS real-time availability snapshot, one row per station per ingestion
-      run. Incremental merge partitioned by day on ingested_at, clustered by
-      station_id. Source: raw_velib.station_status.
+      run. Incremental, deduplicated on (station_id, ingested_at). Source:
+      raw_velib.station_status.
     config:
       materialized: incremental
-      incremental_strategy: merge
+      incremental_strategy: delete+insert
       on_schema_change: fail
       unique_key: ['station_id', 'ingested_at']
-      partition_by:
-        field: ingested_at
-        data_type: timestamp
-        granularity: day
-      cluster_by: ['station_id']
+      order_by: '(station_id, ingested_at)'
     columns:
       - name: station_id
         description: Numeric station identifier, foreign key to stg_stations.
@@ -70,13 +66,13 @@ models:
                 to: ref('stg_stations')
                 field: station_id
       - name: ingested_at
-        description: UTC timestamp of the ingestion run (partition key).
+        description: UTC timestamp of the ingestion run.
         tests:
           - not_null
       - name: last_reported
         description: >
           Last time the station hardware reported, converted from Unix epoch
-          integer via TIMESTAMP_SECONDS.
+          integer via toDateTime(epoch).
       - name: num_bikes_available
         description: Total bikes available (mechanical + ebike).
         tests:
@@ -113,18 +109,14 @@ models:
   - name: stg_station_status_velib
     description: >
       Velib mobile API enriched snapshot, one row per station per ingestion
-      run. Incremental merge partitioned by day on ingested_at, clustered by
-      station_code. Source: raw_velib.station_details.
+      run. Incremental, deduplicated on (station_code, ingested_at). Source:
+      raw_velib.station_details.
     config:
       materialized: incremental
-      incremental_strategy: merge
+      incremental_strategy: delete+insert
       on_schema_change: fail
       unique_key: ['station_code', 'ingested_at']
-      partition_by:
-        field: ingested_at
-        data_type: timestamp
-        granularity: day
-      cluster_by: ['station_code']
+      order_by: '(station_code, ingested_at)'
     columns:
       - name: station_code
         description: >
@@ -133,7 +125,7 @@ models:
         tests:
           - not_null
       - name: ingested_at
-        description: UTC timestamp of the ingestion run (partition key).
+        description: UTC timestamp of the ingestion run.
         tests:
           - not_null
       - name: station_name
@@ -233,18 +225,14 @@ models:
     description: >
       Individual bike snapshot, one row per bike per ingestion run.
       Double unnest of raw_velib.station_details (stations array then bikes
-      array). Incremental merge partitioned by day on ingested_at, clustered
-      by station_id.
+      array). Incremental, deduplicated on (bike_name, station_id,
+      ingested_at).
     config:
       materialized: incremental
-      incremental_strategy: merge
+      incremental_strategy: delete+insert
       on_schema_change: fail
       unique_key: ['bike_name', 'station_id', 'ingested_at']
-      partition_by:
-        field: ingested_at
-        data_type: timestamp
-        granularity: day
-      cluster_by: ['station_id']
+      order_by: '(bike_name, station_id, ingested_at)'
     columns:
       - name: bike_name
         description: Bike identifier string (e.g. "76947" for mechanical, "A123" for ebike).
@@ -261,7 +249,7 @@ models:
                 to: ref('stg_stations')
                 field: station_id
       - name: ingested_at
-        description: UTC timestamp of the ingestion run (partition key).
+        description: UTC timestamp of the ingestion run.
         tests:
           - not_null
       - name: bike_electric
@@ -287,7 +275,7 @@ models:
       - name: last_rate_date
         description: >
           Timestamp of the most recent rating, parsed from ISO-8601 string
-          via PARSE_TIMESTAMP('%FT%TZ', ...). Null when no rating exists.
+          via parseDateTimeBestEffort. Null when no rating exists.
       - name: bike_battery_level
         description: >
           Battery level string for ebikes (e.g. "3_SUR_3"). Null for

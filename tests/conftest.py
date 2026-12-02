@@ -2,9 +2,7 @@ import os
 
 # Set required env vars at collection time, before any module-level reads
 # in src/pipeline.py and src/extract/velib.py
-os.environ.setdefault("RAW_BUCKET_NAME", "test-bucket")
-os.environ.setdefault("GCP_PROJECT", "test-project")
-os.environ.setdefault("BQ_DATASET_RAW", "raw_velib")
+os.environ.setdefault("S3_BUCKET_RAW", "RAW")
 os.environ.setdefault("VELIB_EMAIL", "test@example.com")
 os.environ.setdefault("VELIB_PASSWORD", "testpassword")
 os.environ.setdefault("VELIB_BASIC_USER", "basicuser")

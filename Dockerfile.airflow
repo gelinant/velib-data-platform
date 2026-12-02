@@ -1,0 +1,22 @@
+# Airflow image for the self-hosted stack (scheduler + webserver + init).
+# Extends the pinned apache/airflow image with the pipeline and dbt
+# dependencies so the velib_elt DAG can run its BashOperator tasks
+# (python -m src.pipeline, dbt build) straight from the mounted repository.
+FROM apache/airflow:2.10.3
+
+USER root
+
+RUN pip install --no-cache-dir \
+        "requests>=2.31" \
+        "curl-cffi>=0.7" \
+        "boto3>=1.34" \
+        "clickhouse-connect>=0.7" \
+        "python-dotenv>=1.0" \
+        "dbt-core>=1.8" \
+        "dbt-clickhouse>=1.8"
+
+# Shared directory for the extract -> load manifest handoff inside the
+# scheduler container (LocalExecutor runs every task in the scheduler).
+RUN mkdir -p /opt/airflow/xcom && chown airflow: /opt/airflow/xcom
+
+USER airflow

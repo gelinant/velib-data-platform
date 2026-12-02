@@ -8,16 +8,16 @@ with transitions as (
         next_dock_position as arrival_dock_position,
         ingested_at as disappeared_at,
         next_ingested_at as reappeared_at,
-        timestamp_diff(next_ingested_at, ingested_at, second) as gap_duration_s,
-        to_hex(md5(concat(
-            coalesce(cast(bike_name as string), ''),
+        dateDiff('second', ingested_at, next_ingested_at) as gap_duration_s,
+        lower(hex(MD5(concat(
+            coalesce(toString(bike_name), ''),
             '|',
-            coalesce(cast(ingested_at as string), '')
-        ))) as transition_id
+            coalesce(toString(ingested_at), '')
+        )))) as transition_id
     from {{ ref('int_bike_presence') }}
     where
         next_ingested_at is not null  -- drop open transitions
-        and timestamp_diff(next_ingested_at, ingested_at, minute) >= 2
+        and dateDiff('minute', ingested_at, next_ingested_at) >= 2
 )
 
 select
@@ -43,7 +43,7 @@ where
     arrival_station_id != departure_station_id
     -- long absence: workshop or bike was away longer than normal cadence
     or gap_duration_s
-    > cast({{ var('ingestion_cadence_minutes') }} * 60 * 1.5 as int64)
+    > toInt64({{ var('ingestion_cadence_minutes') }} * 60 * 1.5)
     -- same station, same-ingest-gap, but dock slot changed → round trip
     or (
         departure_dock_position is not null

@@ -1,5 +1,5 @@
 [sqlfluff]
-dialect = bigquery
+dialect = clickhouse
 templater = jinja
 
 [sqlfluff:templater:jinja]

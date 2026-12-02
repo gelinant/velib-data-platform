@@ -1,126 +1,218 @@
 # Velib Data Platform
 
-Plateforme ELT serverless sur Google Cloud pour les données Vélib' Métropole : ingestion haute fréquence, stockage colonnaire, transformation analytique, infrastructure versionnée.
+Self-hosted ELT platform for Velib Metropole real-time data: high-frequency
+ingestion, columnar storage, analytical transformation, versioned
+infrastructure. Everything runs on the data machine (a NixOS VM on a Mac
+mini) with docker compose: ClickHouse for OLAP, MinIO as local S3-compatible
+object storage standing in for Cloudflare R2, Airflow as the orchestrator,
+and dbt for transformation. The web dashboard is a Streamlit app that reads
+ClickHouse.
 
-## Objectif
+## Objective
 
-Construire un entrepôt analytique alimenté en quasi-temps réel, permettant de répondre à des questions métier sur le réseau Vélib' :
+Build an analytical warehouse fed in near real time to answer business
+questions about the Velib network:
 
-- Dynamique des trajets (durée, distance, saisonnalité horaire)
-- Santé du parc (batterie, blocages, trajets répétés courts)
-- Patterns d'occupation des stations
-- Cycle atelier des vélos
+- Trip dynamics (duration, distance, hourly seasonality)
+- Fleet health (battery, blocks, repeated short trips)
+- Station occupancy patterns
+- Bike workshop cycles
 
-Un snapshot complet du parc est capturé toutes les 5 minutes (~1 400 stations, ~20 000 vélos), soit ~200 M de points d'observation par an.
+A full snapshot of the fleet is captured every 5 minutes (~1,500 stations,
+~20,000 bikes), roughly 200 million observation points per year.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    scheduler["Cloud Scheduler\n(cron */5min)"] --> workflows["Cloud Workflows"]
-    workflows --> extract["Cloud Run Job\nvelib-extract"]
-    workflows --> dbt["Cloud Run Job\nvelib-dbt"]
-    extract --> gcs["GCS landing\n(raw JSON)"]
-    gcs --> bq_raw["BigQuery raw"]
-    bq_raw --> bq_staging["staging"]
-    bq_staging --> bq_int["intermediate"]
-    bq_int --> bq_mart["mart"]
-    bq_mart --> bq_analytics["analytics"]
-    dbt -.-> bq_staging
+    airflow["Airflow\n(cron */5min, LocalExecutor)"] --> extract["extract task\npython -m src.pipeline extract"]
+    airflow --> loadtask["load task\npython -m src.pipeline load"]
+    airflow --> dbt["dbt task\ndbt build"]
+    extract --> s3raw["S3 RAW\n(MinIO dev / Cloudflare R2 prod)"]
+    s3raw --> loadtask
+    loadtask --> chraw["ClickHouse raw_velib\n(append-only)"]
+    chraw --> dbt
+    dbt --> chlayers["ClickHouse staging / intermediate /\nmart / analytics (databases)"]
+    chlayers --> app["Streamlit app\n(Dockerfile.app, reads ClickHouse)"]
 ```
 
-Deux Cloud Run Jobs enchaînés par un Workflow, déclenchés toutes les 5 minutes par Cloud Scheduler. Extraction et chargement en Python, transformation en dbt. L'ensemble de l'infrastructure est décrit en Terraform.
+The ingest flow is unchanged from the previous GCP serverless design, only
+repointed at S3 and ClickHouse:
+
+1. Extract the public opendata feeds (`station_information`,
+   `station_status`) and, when credentials are configured, the authenticated
+   Velib mobile API (`station_details`).
+2. Land one raw JSONL envelope per source on the S3 bucket `RAW` under a
+   per-day path `table_name/YYYY/MM/DD/HHMMSS.jsonl`.
+3. A load step reads each raw object back and inserts a single row into the
+   ClickHouse raw table for that source (append-only).
+4. dbt-clickhouse transforms raw into staging, intermediate, mart and
+   analytics layers, each as its own ClickHouse database.
+5. The Streamlit app reads the ClickHouse analytics layer.
 
 ## Stack
 
-| Couche | Outil | Rôle |
+| Layer | Tool | Role |
 |---|---|---|
-| Orchestration | Cloud Scheduler, Cloud Workflows | Déclenchement cron, enchaînement des étapes |
-| Compute | Cloud Run Jobs | Exécution éphémère, facturation à la seconde |
-| Stockage objet | Google Cloud Storage | Landing des payloads bruts |
-| Data warehouse | BigQuery | Stockage colonnaire partitionné, moteur SQL |
-| Transformation | dbt-core + dbt-bigquery | Modélisation, tests, lignage |
-| Langage | Python 3.12 | Extraction et chargement |
-| Dépendances | uv | Résolution et sync déterministes |
-| Infrastructure | Terraform | IaC complet (GCP) |
-| Packaging | Docker multi-stage | Image unique pour extract + dbt |
-| Qualité | ruff, sqlfluff, pytest | Lint Python, lint SQL, tests unitaires |
+| Orchestration | Apache Airflow 2.10.3 (LocalExecutor) | Cron every 5 minutes, task chaining |
+| Object storage | MinIO (dev) / Cloudflare R2 (prod) | Landing of raw payloads, S3 API |
+| OLAP | ClickHouse | Columnar storage, SQL warehouse |
+| Transformation | dbt-core + dbt-clickhouse | Modeling, tests, lineage |
+| Dashboard | Streamlit | Web visualization, reads ClickHouse |
+| Language | Python 3.12 | Extraction and loading |
+| Dependencies | uv | Deterministic resolution and sync |
+| Infrastructure | Terraform (Cloudflare) | R2 buckets + Pages project |
 
-## Organisation du dépôt
+## Repository layout
 
 ```
-velib-data-platform/
 ├── src/
-│   ├── extract/          → Clients HTTP des sources de données    (README)
-│   ├── load/             → Chargement GCS et BigQuery              (README)
-│   ├── transform/        → Projet dbt (modèles, macros, tests)     (README)
-│   └── pipeline.py       → Point d'entrée du job extract
-├── terraform/            → Infrastructure Google Cloud             (README)
-├── tests/                → Tests Python
-├── Dockerfile
-├── docker-compose.yml
+│   ├── extract/          → HTTP clients for the data sources (unchanged)
+│   ├── load/             → s3.py (upload/download) + clickhouse.py (raw loader)
+│   ├── transform/        → dbt project (models, macros, tests, profiles.yml)
+│   └── pipeline.py       → pipeline entry point (extract / load / full run)
+├── dags/                 → Airflow DAG (velib_elt, every 5 minutes)
+├── deploy/clickhouse/    → init DDL (01_raw.sql) + network config
+├── terraform/            → Cloudflare R2 buckets + Pages project (README)
+├── Dockerfile            → pipeline + dbt image
+├── Dockerfile.app        → Streamlit dashboard image
+├── Dockerfile.airflow    → Airflow image with pipeline + dbt deps
+├── docker-compose.yml    → full stack definition
 ├── pyproject.toml
-└── .sqlfluff
+└── .env.example          → environment template (copy to .env, never commit)
 ```
 
-Chaque dossier principal dispose de sa propre documentation détaillée :
+## Raw landing format
 
-- **[src/extract/README.md](src/extract/README.md)** — sources ingérées, design de l'extraction.
-- **[src/load/README.md](src/load/README.md)** — stratégie de chargement BigQuery, partitionnement.
-- **[src/transform/README.md](src/transform/README.md)** — modélisation dbt (staging → mart → analytics), stratégies de matérialisation, logique de détection des trajets.
-- **[terraform/README.md](terraform/README.md)** — ressources GCP provisionnées, comptes de service, IAM.
+The S3 envelope written by `src/load/s3.py` is identical to the historical
+GCS envelope, so downstream code sees the same shape:
 
-## Principes d'architecture
+```json
+{
+  "table_name": "station_status",
+  "ingested_at": "2026-12-02T10:15:30Z",
+  "record_count": 1410,
+  "size_bytes": 482315,
+  "payload": { "...": "raw source payload" }
+}
+```
 
-**Séparation extract / load / transform.** Chaque couche a un rôle unique et peut être relancée indépendamment. Le landing intermédiaire sur GCS garantit que le chargement BigQuery est rejouable sans re-solliciter les APIs amont.
+## ClickHouse raw schema
 
-**Append-only au niveau raw.** Les tables `raw_velib.*` ne subissent jamais de mutation : chaque run ajoute de nouvelles partitions journalières identifiées par `ingested_at`. La source de vérité est immuable, la reproductibilité est totale.
+Raw tables live in the `raw_velib` database (env `VELIB_CH_DB`) and keep
+the dbt source names: `station_information`, `station_status`,
+`station_details`. All share the same DDL, created by
+`deploy/clickhouse/init/01_raw.sql` on first container start:
 
-**Matérialisations adaptées au grain.** Les couches `staging` et `intermediate` utilisent un modèle incrémental avec partitionnement au jour, les marts agrégés sont reconstruits à chaque run pour garantir la cohérence des rankings et rollups. Le choix par modèle est détaillé dans [src/transform/README.md](src/transform/README.md#stratégies-de-matérialisation).
+```sql
+CREATE TABLE raw_velib.station_information (
+    table_name   String,
+    ingested_at  DateTime64(3, 'UTC'),
+    record_count UInt32,
+    size_bytes   UInt32,
+    payload      String
+)
+ENGINE = MergeTree
+ORDER BY ingested_at;
+```
 
-**Serverless partout.** Aucun composant long-running. Le coût suit exactement l'usage, le scale-to-zero est transparent. Le pipeline reste dans le free tier GCP pour un usage personnel ou portfolio.
+Rows are append-only: each run adds new rows keyed by `ingested_at`; no
+mutation ever touches the raw layer.
 
-**Infrastructure versionnée intégralement.** Tout est décrit en Terraform, y compris les IAM, Secret Manager et Artifact Registry. Un projet GCP vierge peut être reprovisionné à partir du dépôt en une commande.
+## Environment
 
-## Exécution locale
+Copy `.env.example` to `.env` and fill the values. The variables consumed by
+the stack:
 
-### Prérequis
+| Variable | Purpose |
+|---|---|
+| `S3_ENDPOINT_URL` | `http://minio:9000` (dev) or `https://<account-id>.r2.cloudflarestorage.com` (prod) |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | S3 credentials (R2 API token, or MinIO root pair) |
+| `S3_BUCKET_RAW` / `S3_BUCKET_PUB` | Bucket names (`RAW`, `Pub`) |
+| `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | MinIO server credentials (dev); fallback for the pipeline when S3_* are empty |
+| `VELIB_CH_HOST` / `PORT` / `USER` / `PASSWORD` / `DB` | ClickHouse connection; `VELIB_CH_DB=raw_velib` |
+| `VELIB_API_BASE_URL` | Public opendata endpoint |
+| `VELIB_API_URL`, `VELIB_EMAIL`, `VELIB_PASSWORD`, `VELIB_BASIC_USER`, `VELIB_BASIC_PASSWORD` | Authenticated mobile API (optional; `station_details` is skipped when empty) |
+| `AIRFLOW_WEBSERVER_SECRET_KEY` | Airflow webserver secret |
 
-- Python 3.12, [uv](https://docs.astral.sh/uv/), Docker, [gcloud CLI](https://cloud.google.com/sdk/docs/install), Terraform ≥ 1.5
-- Authentification GCP : `gcloud auth application-default login`
-- Variables dans `.env` : `GCP_PROJECT`, `RAW_BUCKET_NAME`, credentials sources
+## Running the stack
 
-### Pipeline extract + load
+Prerequisites: Docker with the compose plugin, at least ~4 GB of RAM free on
+the data machine.
+
+```bash
+cp .env.example .env          # fill credentials (dev defaults work as-is)
+docker compose up -d          # starts postgres, clickhouse, minio, airflow
+docker compose run --rm extract   # one-shot extract + load + ClickHouse
+docker compose run --rm dbt       # manual dbt build
+```
+
+- ClickHouse HTTP: `http://localhost:8123/play`
+- MinIO console: `http://localhost:9001` (login: `MINIO_ROOT_USER/PASSWORD`)
+- Airflow UI: `http://localhost:8080` (admin / `AIRFLOW_ADMIN_PASSWORD`,
+  default `airflow`)
+
+The `airflow-init` service migrates the Airflow metadata DB and creates the
+admin user once; `airflow-scheduler` and `airflow-webserver` then start. The
+`velib_elt` DAG runs every 5 minutes.
+
+## Why BashOperator and a repo mount for Airflow
+
+The DAG (`dags/velib_dag.py`) runs three tasks with `BashOperator`:
+`extract_and_upload_s3` (`python -m src.pipeline extract`),
+`load_clickhouse_raw` (`python -m src.pipeline load`), and `dbt_build`
+(`dbt build`). The repo is mounted read-only at `/opt/airflow/repo` and the
+Airflow image (`Dockerfile.airflow`) carries the pipeline and dbt
+dependencies. This is the simplest option that runs reliably on the single
+VM: no docker socket mount, no DockerOperator, one scheduler node, and the
+code version deployed is exactly the one mounted. The extract to load handoff
+goes through a JSON manifest written to `/opt/airflow/xcom/` (shared inside
+the scheduler container, where LocalExecutor runs all tasks), so a failed
+extract never triggers a load and the upstream APIs are hit once per run.
+
+## Running locally without Docker
 
 ```bash
 uv sync
-uv run python -m src.pipeline
+export $(grep -v '^#' .env | xargs)   # or load with python-dotenv
+python -m src.pipeline                # full run against a local ClickHouse + MinIO
 ```
 
-### Transformation dbt
+## Terraform (Cloudflare)
 
-```bash
-cd src/transform
-uv run dbt deps
-uv run dbt build    # run + test
-```
+`terraform/` provisions the two R2 buckets (`RAW` and `Pub`) and the
+Cloudflare Pages project, with the provider pinned (`cloudflare ~> 4.0`).
+See [terraform/README.md](terraform/README.md) for the resource list, the
+mapping to the compose variables, and usage. `terraform.tfvars` and
+`*.tfstate` stay out of git.
 
-### Image conteneur
+## Security and .gitignore
 
-```bash
-docker build -t europe-west1-docker.pkg.dev/<project>/velib-platform/velib-pipeline:latest .
-docker push   europe-west1-docker.pkg.dev/<project>/velib-platform/velib-pipeline:latest
-```
+Secrets never live in the repository: `.env` (already ignored), `*.tfvars`
+(already ignored), and the terraform state files are all gitignored. When
+working against the DATA_DEMO environment, also keep the DATA_DEMO AWS
+credential files out of git: add a line for them to `.gitignore` (for
+example `data_demo_*.json` or `deploy/data_demo_awsvariables.env`) and never
+commit them. The `network.xml` ClickHouse config trusts the local LAN only;
+tighten it (password, allowed networks) before any public exposure.
 
-### Déploiement
+## Known porting notes
 
-```bash
-cd terraform
-terraform init
-terraform apply
-```
+- The dbt model SQL still targets the BigQuery dialect (for example
+  `timestamp_trunc`, `cast(... as int64)`, `insert_overwrite` partition
+  configs). Migrating each model to ClickHouse SQL (`toStartOfDay`,
+  `JSONExtract*`, `REPLACE PARTITION`) is the remaining transformation work;
+  the raw landing, dbt connection (ClickHouse profile in
+  `src/transform/profiles.yml`) and orchestration are in place.
+- With dbt-clickhouse, the dbt `schema` maps to a ClickHouse database. The
+  layer schemas in `dbt_project.yml` therefore become ClickHouse databases
+  (`staging_velib`, `intermediate_velib`, `mart_velib`, `analytics_velib`)
+  created by dbt on first run.
+- The Streamlit app currently queries BigQuery; `src/app/queries.py` needs
+  to be switched to clickhouse-connect against the analytics layer. The
+  image (`Dockerfile.app`) already installs clickhouse-connect.
 
-### Qualité
+## Quality
 
 ```bash
 uv run pytest
@@ -128,6 +220,7 @@ uv run sqlfluff lint src/transform/
 cd src/transform && uv run dbt test
 ```
 
-## Licence et usage
+## License and usage
 
-Projet à visée pédagogique et démonstrative. Les données Vélib' Métropole sont diffusées sous licence ouverte par l'opérateur.
+Educational and demonstrative project. Velib Metropole data is released
+under an open license by the operator.

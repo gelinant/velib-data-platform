@@ -2,9 +2,11 @@ velib:
   target: dev
   outputs:
     dev:
-      type: bigquery
-      method: oauth
-      project: "{{ env_var('GCP_PROJECT', '') }}"
-      dataset: "{{ env_var('BQ_DATASET_STAGING', 'staging_velib') }}"
-      location: "{{ env_var('BQ_LOCATION', 'europe-west1') }}"
+      type: clickhouse
+      schema: "{{ env_var('VELIB_CH_DB', 'raw_velib') }}"
+      host: "{{ env_var('VELIB_CH_HOST', 'localhost') }}"
+      port: "{{ env_var('VELIB_CH_PORT', '8123') | int }}"
+      user: "{{ env_var('VELIB_CH_USER', 'default') }}"
+      password: "{{ env_var('VELIB_CH_PASSWORD', '') }}"
+      secure: false
       threads: 4

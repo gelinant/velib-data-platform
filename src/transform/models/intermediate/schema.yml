@@ -4,8 +4,8 @@ models:
   - name: int_bike_presence
     description: >
       Per-bike time series with lag/lead over station_id and ingested_at,
-      partitioned by bike_name. Incremental with a 7-day lookback so window
-      functions stay correct at the partition boundary. Source: stg_bikes.
+      partitioned by bike_name. Materialized as a full table. Source:
+      stg_bikes.
     columns:
       - name: bike_name
         description: Bike identifier.
@@ -51,7 +51,7 @@ models:
       out and re-docked at a different slot within the same ingestion cycle).
       Classified as 'trip' (gap < workshop_threshold_hours) or 'workshop'
       (gap >= threshold). Open transitions (no reappearance yet) are
-      filtered out: they will be inserted on a later run once the bike is
+      filtered out: they will be included on a later run once the bike is
       observed again.
     columns:
       - name: transition_id
@@ -158,7 +158,7 @@ models:
       - name: last_trip_ts
         description: Timestamp of the last trip's arrival.
       - name: hours_since_last_trip
-        description: Hours between current_timestamp() and the most recent trip arrival.
+        description: Hours between now() and the most recent trip arrival.
 
   - name: int_station_status_unified
     description: >
@@ -208,7 +208,7 @@ models:
         tests:
           - not_null
       - name: fill_ratio
-        description: num_bikes_available / station_capacity. Null when capacity is null or 0.
+        description: num_bikes_available / station_capacity, guarded against 0 capacity.
       - name: is_empty
         description: True when num_bikes_available = 0.
         tests:

@@ -1,11 +1,13 @@
+# Streamlit dashboard image. The app reads ClickHouse (clickhouse-connect),
+# not BigQuery: the `app` extra only pulls streamlit + pandas + clickhouse-connect.
 FROM python:3.12-slim
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 WORKDIR /app
 
-COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project --extra app
+COPY pyproject.toml ./
+RUN uv sync --no-dev --no-install-project --extra app
 
 COPY src/ src/
 

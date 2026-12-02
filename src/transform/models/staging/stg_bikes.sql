@@ -3,7 +3,7 @@
     incremental_strategy='delete+insert',
     on_schema_change='fail',
     unique_key=['bike_name', 'station_id', 'ingested_at'],
-    order_by='(bike_name, station_id, ingested_at)'
+    order_by='(ingested_at, bike_name)'
 ) }}
 
 with source as (

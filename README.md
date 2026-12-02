@@ -84,8 +84,7 @@ repointed at S3 and ClickHouse:
 
 ## Raw landing format
 
-The S3 envelope written by `src/load/s3.py` is identical to the historical
-GCS envelope, so downstream code sees the same shape:
+The S3 envelope written by `src/load/s3.py`:
 
 ```json
 {

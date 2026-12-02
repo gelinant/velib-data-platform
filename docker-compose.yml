@@ -30,7 +30,7 @@ services:
     restart: unless-stopped
     ports:
       - "8123:8123"   # HTTP interface (dbt, clickhouse-connect)
-      - "9000:9000"   # native protocol
+      - "9009:9000"   # native protocol on host 9009 (9000 is used by MinIO S3)
     volumes:
       - clickhouse-data:/var/lib/clickhouse
       - ./deploy/clickhouse/init:/docker-entrypoint-initdb.d:ro
@@ -46,7 +46,7 @@ services:
       retries: 12
 
   minio:
-    image: minio/minio:latest
+    image: cgr.dev/chainguard/minio:latest
     restart: unless-stopped
     command: server /data --console-address ":9001"
     ports:
@@ -58,26 +58,27 @@ services:
     volumes:
       - minio-data:/data
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/localhost/9000'"]
       interval: 5s
       timeout: 5s
       retries: 12
 
   createbuckets:
-    image: minio/mc:latest
+    image: amazon/aws-cli:latest
     depends_on:
       minio:
         condition: service_healthy
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      AWS_EC2_METADATA_DISABLED: "true"
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
-        mc mb --ignore-existing local/RAW
-        mc mb --ignore-existing local/Pub
-        mc ls local
+        set -e
+        aws --endpoint-url http://minio:9000 s3api create-bucket --bucket velib-raw-data --region us-east-1 2>/dev/null || true
+        aws --endpoint-url http://minio:9000 s3api create-bucket --bucket velib-public-data --region us-east-1 2>/dev/null || true
+        aws --endpoint-url http://minio:9000 s3 ls
 
   airflow-init:
     build:
@@ -96,12 +97,9 @@ services:
       AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_WEBSERVER_SECRET_KEY:-change-me}
     env_file:
       - .env
-    command: >
-      bash -c "airflow db migrate &&
-               airflow users create --username admin --password
-                 ${AIRFLOW_ADMIN_PASSWORD:-airflow} --firstname Admin
-                 --lastname User --role Admin --email admin@example.com
-                 || true"
+    entrypoint: ["/bin/bash", "-lc"]
+    command:
+      - "airflow db migrate && airflow users create --username admin --password ${AIRFLOW_ADMIN_PASSWORD:-airflow} --firstname Admin --lastname User --role Admin --email admin@example.com || true"
     restart: "no"
 
   airflow-scheduler:
@@ -185,6 +183,30 @@ services:
       - .env
     volumes:
       - ./src:/app/src:ro
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.app
+    image: velib-app:latest
+    container_name: velib-dashboard
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      VELIB_CH_HOST: clickhouse
+    volumes:
+      - ./src:/app/src:ro
+    ports:
+      - "8501:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/_stcore/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     depends_on:
       clickhouse:
         condition: service_healthy

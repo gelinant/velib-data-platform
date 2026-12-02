@@ -4,7 +4,7 @@ select
     toMonth(date_day) as month,
     toDayOfMonth(date_day) as day,
     toDayOfWeek(date_day) as day_of_week,
-    formatDateTime(date_day, '%A') as day_name,
+    formatDateTime(date_day, '%W') as day_name,
     toDayOfWeek(date_day) in (6, 7) as is_weekend
 from (
     select

@@ -1,6 +1,8 @@
-# Self-hosted ClickHouse access config for the local data machine.
-# Local-only trust on the LAN: default user, no password.
-# Override for any public exposure.
+<!--
+  Self-hosted ClickHouse access config for the local data machine.
+  Local-only trust on the LAN: default user, no password.
+  Override for any public exposure.
+-->
 <clickhouse>
     <profiles>
         <default>

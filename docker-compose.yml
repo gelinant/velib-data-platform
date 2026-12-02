@@ -178,11 +178,18 @@ services:
       - /app/src/transform
       - --profiles-dir
       - /app/src/transform
+      # src is mounted read-only; redirect dbt's logs/ + target/ to a
+      # writable named volume instead of relaxing the :ro source mount.
+      - --target-path
+      - /app/build/target
+      - --log-path
+      - /app/build/logs
     restart: "no"
     env_file:
       - .env
     volumes:
       - ./src:/app/src:ro
+      - dbt-build:/app/build
     depends_on:
       clickhouse:
         condition: service_healthy
@@ -216,3 +223,4 @@ volumes:
   clickhouse-data:
   minio-data:
   airflow-logs:
+  dbt-build:

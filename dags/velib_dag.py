@@ -68,9 +68,17 @@ with DAG(
         env=PIPELINE_ENV,
     )
 
+    # The repo is mounted read-only in the scheduler, so dbt cannot write
+    # logs/ and target/ inside the project-dir (EROFS). Redirect both to a
+    # writable location the airflow user owns (/opt/airflow/xcom, already
+    # used for the task manifest) instead of relaxing the read-only mount.
     dbt_build = BashOperator(
         task_id="dbt_build",
-        bash_command=f"cd {REPO_DIR} && dbt build --project-dir {TRANSFORM_DIR} --profiles-dir {TRANSFORM_DIR}",
+        bash_command=(
+            f"cd {REPO_DIR} && dbt build --project-dir {TRANSFORM_DIR} "
+            f"--profiles-dir {TRANSFORM_DIR} "
+            f"--target-path {XCOM_DIR}/dbt/target --log-path {XCOM_DIR}/dbt/logs"
+        ),
     )
 
     extract_and_upload_s3 >> load_clickhouse_raw >> dbt_build

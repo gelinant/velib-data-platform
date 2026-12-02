@@ -1,4 +1,4 @@
-name: CI/CD
+name: CI
 
 on:
   push:
@@ -43,34 +43,3 @@ jobs:
           else
             echo "No SQL files found, skipping"
           fi
-
-  docker-push:
-    runs-on: bojack
-    needs: lint-test
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Docker
-        run: |
-          apt-get update && apt-get install -y docker.io
-
-      - name: Auth to GCP Artifact Registry
-        run: |
-          echo '${{ secrets.GCP_SA_KEY }}' | docker login \
-            -u _json_key --password-stdin \
-            ${{ secrets.GCP_REGION }}-docker.pkg.dev
-
-      - name: Build and push pipeline image
-        run: |
-          IMAGE="${{ secrets.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT }}/velib-platform/velib-pipeline"
-          docker build -t "${IMAGE}:latest" -t "${IMAGE}:${{ github.sha }}" .
-          docker push "${IMAGE}:latest"
-          docker push "${IMAGE}:${{ github.sha }}"
-
-      - name: Build and push app image
-        run: |
-          IMAGE="${{ secrets.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT }}/velib-platform/velib-app"
-          docker build -f Dockerfile.app -t "${IMAGE}:latest" -t "${IMAGE}:${{ github.sha }}" .
-          docker push "${IMAGE}:latest"
-          docker push "${IMAGE}:${{ github.sha }}"

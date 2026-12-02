@@ -1,7 +1,7 @@
 # src/load/
 
 Couche de chargement : upload des payloads bruts vers un stockage objet
-S3-compatible (MinIO en dev, Cloudflare R2 en prod), puis insertion dans les
+S3-compatible (Garage sur la data machine, ou Cloudflare R2), puis insertion dans les
 tables brutes ClickHouse.
 
 ## Modules
@@ -28,7 +28,7 @@ Le payload est encapsulé dans une enveloppe structurée avant upload :
 ```
 
 Le client cible un endpoint S3 configurable via `S3_ENDPOINT_URL` :
-`http://minio:9000` en dev, l'endpoint Cloudflare R2 en prod. Les deux
+`http://127.0.0.1:3900` (Garage) sur la plateforme, ou l'endpoint Cloudflare R2. Les deux
 parlent l'API S3, aucun changement de code n'est requis pour basculer.
 
 ### `clickhouse.py`

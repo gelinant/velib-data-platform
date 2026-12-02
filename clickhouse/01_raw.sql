@@ -1,6 +1,6 @@
 -- Velib data platform: ClickHouse raw landing schema.
--- Executed once by the ClickHouse docker image on first start
--- (mounted at /docker-entrypoint-initdb.d).
+-- Applied by the data platform on every new commit, so it must stay
+-- idempotent (IF NOT EXISTS everywhere).
 --
 -- The raw landing database is `raw_velib` (env VELIB_CH_DB). Table names
 -- match the dbt sources exactly: raw_velib.station_information,
@@ -9,15 +9,6 @@
 
 CREATE DATABASE IF NOT EXISTS velib;
 CREATE DATABASE IF NOT EXISTS raw_velib;
-
--- Application user for the pipeline and dbt. The image's `default` user is
--- restricted to the loopback, so the stack connects as `velib` over the LAN.
--- Dev-only password (matches VELIB_CH_PASSWORD in .env, gitignored); change
--- before any public exposure.
-CREATE USER IF NOT EXISTS velib IDENTIFIED WITH sha256_password BY 'velib-dev-pass'
-SETTINGS PROFILE default;
-GRANT SELECT, INSERT, ALTER, CREATE DATABASE, CREATE TABLE, CREATE VIEW,
-      DROP TABLE, DROP VIEW, TRUNCATE ON *.* TO velib;
 
 CREATE TABLE IF NOT EXISTS raw_velib.station_information
 (

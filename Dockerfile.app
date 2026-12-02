@@ -14,5 +14,7 @@ COPY src/ src/
 ENV PATH="/app/.venv/bin:$PATH"
 ENV PYTHONPATH="/app"
 
+# The data platform runs apps on the host network and sets PORT.
+ENV PORT=8080
 EXPOSE 8080
-CMD ["streamlit", "run", "src/app/main.py", "--server.port=8080", "--server.address=0.0.0.0", "--server.headless=true"]
+CMD streamlit run src/app/main.py --server.port="$PORT" --server.address=0.0.0.0 --server.headless=true

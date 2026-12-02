@@ -2,9 +2,9 @@
 
 Infrastructure for the Velib data platform outside the data machine: two
 Cloudflare R2 buckets (object storage) and a Cloudflare Pages project
-(dashboard front end). The self-hosted compute stack (ClickHouse, Airflow,
-MinIO, dbt) stays on the data machine VM and is defined in the root
-`docker-compose.yml`; this folder only covers the Cloudflare side.
+(dashboard front end). The self-hosted stack (ClickHouse, Airflow, Garage,
+dbt) runs on the data machine, defined in the antoine/infra NixOS module;
+this folder only covers the Cloudflare side.
 
 ## Resources
 
@@ -20,9 +20,9 @@ MinIO, dbt) stays on the data machine VM and is defined in the root
 ### R2 buckets
 
 - `velib-raw-data` (var `r2_bucket_raw`): landing zone for the raw JSONL
-  envelopes written by the pipeline (bucket `RAW` in the MinIO dev stack).
+  envelopes written by the pipeline (same bucket name in Garage on the data machine).
 - `velib-public-data` (var `r2_bucket_pub`): published and exported
-  artifacts (bucket `Pub` in MinIO dev).
+  artifacts (same name in Garage).
 
 Both buckets are private by default. To serve the `Pub` bucket over HTTPS,
 attach a custom domain (R2 custom domains) or a Worker; this is intentionally
@@ -38,12 +38,12 @@ placeholders; fill them with real values per environment.
 
 ## Mapping to the runtime
 
-| Terraform (prod) | docker compose (dev) | Runtime variable |
+| Terraform (R2) | Data machine (Garage) | Runtime variable |
 |---|---|---|
-| `cloudflare_r2_bucket.raw` | MinIO bucket `RAW` | `S3_BUCKET_RAW` |
-| `cloudflare_r2_bucket.pub` | MinIO bucket `Pub` | `S3_BUCKET_PUB` |
-| R2 S3 endpoint per account | `http://minio:9000` | `S3_ENDPOINT_URL` |
-| R2 S3 API token (dashboard) | `MINIO_ROOT_USER/PASSWORD` | `S3_ACCESS_KEY` / `S3_SECRET_KEY` |
+| `cloudflare_r2_bucket.raw` | bucket `velib-raw-data` | `S3_BUCKET_RAW` |
+| `cloudflare_r2_bucket.pub` | bucket `velib-public-data` | `S3_BUCKET_PUB` |
+| R2 S3 endpoint per account | `http://127.0.0.1:3900` | `S3_ENDPOINT_URL` |
+| R2 S3 API token (dashboard) | platform key `platform` | `S3_ACCESS_KEY` / `S3_SECRET_KEY` |
 
 The pipeline code is identical in both modes: it only reads the S3
 variables. To switch the data machine to R2, set `S3_ENDPOINT_URL` to

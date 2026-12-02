@@ -1,15 +1,13 @@
 """S3 uploader for the self-hosted data platform.
 
-S3-compatible object storage via boto3. It targets MinIO in the docker
-compose dev stack and Cloudflare R2 in production, both speaking the S3
-API. The endpoint and credentials come from the environment:
+S3-compatible object storage via boto3. It targets Garage on the data
+platform or Cloudflare R2, both speaking the S3 API. The endpoint and
+credentials come from the environment:
 
-    S3_ENDPOINT_URL   required, e.g. http://minio:9000 (MinIO) or
+    S3_ENDPOINT_URL   required, e.g. http://127.0.0.1:3900 (Garage) or
                       https://<account-id>.r2.cloudflarestorage.com (R2)
     S3_ACCESS_KEY     S3 access key id (R2 S3 API token id)
     S3_SECRET_KEY     S3 secret (R2 S3 API token secret)
-    MINIO_ROOT_USER   fallback credentials for local MinIO dev
-    MINIO_ROOT_PASSWORD
 
 Records are written as newline-delimited JSON (one envelope per object):
     table_name, ingested_at, record_count, size_bytes, payload.
@@ -21,22 +19,12 @@ from datetime import datetime
 
 import boto3
 
-DEFAULT_REGION = "us-east-1"  # used for signing on both MinIO and R2
+DEFAULT_REGION = "us-east-1"  # Garage is configured with this region; R2 accepts it
 
 
 def _credentials() -> tuple[str, str]:
-    """Return (access_key, secret_key), preferring S3_* over MINIO_* envs."""
-    access_key = (
-        os.environ.get("S3_ACCESS_KEY")
-        or os.environ.get("MINIO_ACCESS_KEY")
-        or os.environ.get("MINIO_ROOT_USER", "")
-    )
-    secret_key = (
-        os.environ.get("S3_SECRET_KEY")
-        or os.environ.get("MINIO_SECRET_KEY")
-        or os.environ.get("MINIO_ROOT_PASSWORD", "")
-    )
-    return access_key, secret_key
+    """Return (access_key, secret_key) from S3_ACCESS_KEY / S3_SECRET_KEY."""
+    return os.environ.get("S3_ACCESS_KEY", ""), os.environ.get("S3_SECRET_KEY", "")
 
 
 def client():
@@ -45,7 +33,7 @@ def client():
     return boto3.client(
         "s3",
         endpoint_url=os.environ.get(
-            "S3_ENDPOINT_URL", "http://localhost:9000"
+            "S3_ENDPOINT_URL", "http://localhost:3900"
         ),
         aws_access_key_id=access_key or None,
         aws_secret_access_key=secret_key or None,

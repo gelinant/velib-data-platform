@@ -72,9 +72,7 @@ def load(
     row = [
         envelope.get("table_name", table_name),
         ingested_at,
-        envelope.get(
-            "record_count", len(payload) if isinstance(payload, list) else 1
-        ),
+        envelope.get("record_count", len(payload) if isinstance(payload, list) else 1),
         envelope.get("size_bytes", len(payload_json.encode("utf-8"))),
         payload_json,
     ]

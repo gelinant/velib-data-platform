@@ -32,9 +32,7 @@ def client():
     access_key, secret_key = _credentials()
     return boto3.client(
         "s3",
-        endpoint_url=os.environ.get(
-            "S3_ENDPOINT_URL", "http://localhost:3900"
-        ),
+        endpoint_url=os.environ.get("S3_ENDPOINT_URL", "http://localhost:3900"),
         aws_access_key_id=access_key or None,
         aws_secret_access_key=secret_key or None,
         region_name=DEFAULT_REGION,

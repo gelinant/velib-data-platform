@@ -58,22 +58,19 @@ with DAG(
 
     extract_and_upload_s3 = BashOperator(
         task_id="extract_and_upload_s3",
-        bash_command="python -m src.pipeline extract",
-        working_directory=REPO_DIR,
+        bash_command=f"cd {REPO_DIR} && python -m src.pipeline extract",
         env=PIPELINE_ENV,
     )
 
     load_clickhouse_raw = BashOperator(
         task_id="load_clickhouse_raw",
-        bash_command="python -m src.pipeline load",
-        working_directory=REPO_DIR,
+        bash_command=f"cd {REPO_DIR} && python -m src.pipeline load",
         env=PIPELINE_ENV,
     )
 
     dbt_build = BashOperator(
         task_id="dbt_build",
-        bash_command=f"dbt build --project-dir {TRANSFORM_DIR} --profiles-dir {TRANSFORM_DIR}",
-        working_directory=REPO_DIR,
+        bash_command=f"cd {REPO_DIR} && dbt build --project-dir {TRANSFORM_DIR} --profiles-dir {TRANSFORM_DIR}",
     )
 
     extract_and_upload_s3 >> load_clickhouse_raw >> dbt_build

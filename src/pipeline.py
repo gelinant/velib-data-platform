@@ -1,33 +1,33 @@
 import os
 from datetime import UTC, datetime
 
-from google.cloud import bigquery, storage
-
 from src.extract import opendata, velib
 from src.load import bigquery as bq_load
+from src.load import clickhouse as ch_load
 from src.load import gcs
 
-RAW_BUCKET_NAME = os.environ["RAW_BUCKET_NAME"]
-GCP_PROJECT = os.environ["GCP_PROJECT"]
+DATA_BACKEND = os.environ.get("DATA_BACKEND", "gcp")  # "gcp" | "clickhouse"
+RAW_BUCKET_NAME = os.environ.get("RAW_BUCKET_NAME", "")
+GCP_PROJECT = os.environ.get("GCP_PROJECT", "")
 BQ_DATASET_RAW = os.environ.get("BQ_DATASET_RAW", "raw_velib")
 
-Upload = tuple[str, str]  # (table_name, gcs_uri)
+# table_name -> (raw envelope data, destination handle)
+Raw = tuple[str, dict | list]
 
 
-def extract_opendata(gcs_client: storage.Client, now: datetime) -> list[Upload]:
-    """Fetch opendata endpoints and upload raw payloads to GCS."""
-    uploads: list[Upload] = []
+def extract_opendata(now: datetime) -> list[Raw]:
+    """Fetch public opendata endpoints and return raw payloads."""
+    raws: list[Raw] = []
     for table_name, endpoint in opendata.ENDPOINTS.items():
         print(f"Fetching {table_name}...")
         data = opendata.fetch(endpoint)
-        uri = gcs.upload(gcs_client, RAW_BUCKET_NAME, data, table_name, now)
-        print(f"Uploaded to {uri}")
-        uploads.append((table_name, uri))
-    return uploads
+        raws.append((table_name, data))
+        print(f"Fetched {table_name} ({len(str(data))} bytes)")
+    return raws
 
 
-def extract_station_details(gcs_client: storage.Client, now: datetime) -> list[Upload]:
-    """Fetch detailed station data from the Velib mobile API and upload to GCS."""
+def extract_station_details(now: datetime) -> list[Raw]:
+    """Fetch detailed station data from the Velib mobile API."""
     if not velib.is_configured():
         print("Velib API credentials not set, skipping station details")
         return []
@@ -39,35 +39,43 @@ def extract_station_details(gcs_client: storage.Client, now: datetime) -> list[U
     print("Fetching all station details in bulk...")
     bulk = velib.fetch_all_station_details(token)
     print(f"Fetched {len(bulk)} stations")
-
-    uri = gcs.upload(gcs_client, RAW_BUCKET_NAME, bulk, "station_details", now)
-    print(f"Uploaded to {uri}")
-    return [("station_details", uri)]
+    return [("station_details", bulk)]
 
 
-def extract_to_gcs(gcs_client: storage.Client, now: datetime) -> list[Upload]:
-    """Phase 1: fetch all sources and land raw payloads on GCS."""
-    return [
-        *extract_opendata(gcs_client, now),
-        *extract_station_details(gcs_client, now),
-    ]
+def extract_raw(now: datetime) -> list[Raw]:
+    """Phase 1: fetch all sources."""
+    return [*extract_opendata(now), *extract_station_details(now)]
 
 
-def load_to_bq(bq_client: bigquery.Client, uploads: list[Upload]) -> None:
-    """Phase 2: trigger a BigQuery load job per GCS file."""
-    for table_name, uri in uploads:
+def load_clickhouse(raws: list[Raw], now: datetime) -> None:
+    """Phase 2 (self-host): land each envelope into ClickHouse raw_velib.*."""
+    for table_name, data in raws:
+        table = ch_load.load(table_name, data, now)
+        print(f"Loaded into {table}")
+
+
+def load_gcp(raws: list[Raw], now: datetime) -> None:
+    """Phase 2 (GCP): upload to GCS then trigger a BigQuery load per file."""
+    from google.cloud import bigquery, storage
+
+    gcs_client = storage.Client(project=GCP_PROJECT)
+    bq_client = bigquery.Client(project=GCP_PROJECT)
+
+    for table_name, data in raws:
+        uri = gcs.upload(gcs_client, RAW_BUCKET_NAME, data, table_name, now)
+        print(f"Uploaded to {uri}")
         bq_load.load(bq_client, GCP_PROJECT, BQ_DATASET_RAW, table_name, uri)
 
 
 def main() -> None:
     now = datetime.now(UTC)
-    gcs_client = storage.Client(project=GCP_PROJECT)
-    bq_client = bigquery.Client(project=GCP_PROJECT)
 
-    uploads = extract_to_gcs(gcs_client, now)
-    load_to_bq(bq_client, uploads)
+    if DATA_BACKEND == "clickhouse":
+        load_clickhouse(extract_raw(now), now)
+    else:
+        load_gcp(extract_raw(now), now)
 
-    print("Pipeline complete")
+    print(f"Pipeline complete (backend={DATA_BACKEND})")
 
 
 if __name__ == "__main__":
